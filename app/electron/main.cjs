@@ -326,6 +326,8 @@ function createWindow() {
           console.log('[selftest-update] modal-shown=' + v0 + ' version=' + app.getVersion())
           const topTxt = await wcu.executeJavaScript('document.body.innerText.slice(0, 200)')
           console.log('[selftest-update] top=' + JSON.stringify(String(topTxt)))
+          const mo = await wcu.executeJavaScript('(() => { const s=[...document.querySelectorAll("select")].find(x=>(x.title||"").includes("ASR 模型")); return s ? [...s.options].map(o=>o.textContent) : [] })()')
+          console.log('[selftest-update] model-options=' + JSON.stringify(mo))
           if (!v0) { app.quit(); return }
           const txt = await wcu.executeJavaScript('document.body.innerText')
           console.log('[selftest-update] modal-text=' + JSON.stringify(String(txt).slice(0, 500)))

@@ -153,9 +153,24 @@ export default function App() {
   useEffect(() => {
     core('models', '--lang', lang).then((d) => {
       setModels(d.models || [])
-      setRecModels((d.recommend || []).map((m: any) => m.model).filter(Boolean))
+      // ★推荐 只标「当前语言下、本机实测可用(ready) 里排第一」的那一个
+      setRecModels((d.recommend || []).slice(0, 1).map((m: any) => m.model).filter(Boolean))
     }).catch(() => {})
   }, [lang])
+
+  const modelOptions = useMemo(() => {
+    const map = new Map<string, any>()
+    const usable = (s: string) => s === 'ready' || s === 'experimental'
+    for (const m of models as any[]) if (m?.model && usable(m.status || '')) map.set(m.model, m)
+    const extra = [
+      { model: 'large-v3', status: 'ready' },
+      { model: 'mobiuslabsgmbh/faster-whisper-large-v3-turbo', status: 'ready' },
+      { model: 'kotoba-tech/kotoba-whisper-v2.0-faster', status: 'experimental' },
+      { model: 'flyfront/anime-whisper-faster', status: 'experimental' },
+    ]
+    if (!map.size) for (const m of extra) map.set(m.model, m)
+    return [...map.values()]
+  }, [models])
 
   useEffect(() => {
     try { document.title = 'BiSub 双语字幕工作台 v' + (appVer || '') + (projectPath ? ' — ' + projectPath.split(/[\\/]/).pop() : '') } catch (e) { /* ignore */ }
@@ -1323,8 +1338,10 @@ export default function App() {
         <select value={lang} onChange={(e) => setLang(e.target.value)} title="识别语言">
           {['ja', 'zh', 'en', 'ko'].map((l) => <option key={l} value={l}>{l}</option>)}
         </select>
-        <select value={model} onChange={(e) => setModel(e.target.value)} title="ASR 模型">
-          {[...new Set(['large-v3', 'kotoba-tech/kotoba-whisper-v2.0-faster', 'flyfront/anime-whisper-faster', 'mobiuslabsgmbh/faster-whisper-large-v3-turbo', ...models.map((m) => m.model)])].map((m: any) => <option key={m} value={m}>{m}{recModels.includes(m) ? '  ★推荐' : ''}</option>)}
+        <select value={model} onChange={(e) => setModel(e.target.value)} title="ASR 模型 — ★推荐 = 当前语言下本机实测可用、适配最好的首选；标（实验）的模型本机实测有异常；未接入的已隐藏">
+          {modelOptions.map((m: any) => (
+            <option key={m.model} value={m.model}>{m.model}{recModels.includes(m.model) ? '  ★推荐' : ''}{m.status === 'experimental' ? '  （实验）' : ''}</option>
+          ))}
         </select>
         <select value={recipe} onChange={(e) => setRecipe(e.target.value)} title="音频预处理（识别用音轨；改动后会自动重新解码并缓存）">
           <option value="raw">原始音轨</option>

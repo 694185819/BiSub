@@ -16,14 +16,20 @@ def load_registry(path=None):
 
 
 def recommend(language, registry=None):
-    """Return ordered model records for a language, best fit first, ready ones first."""
+    """Usable models (status=ready only) for a language, best fit first.
+
+    Only actually usable models are "recommended"; experimental/planned entries
+    stay in the registry (for档案) but never appear as a recommendation.
+    """
     reg = registry or load_registry()
     rank = {"best": 0, "good": 1, "ok": 2, "fair": 3, "poor": 9}
     cands = []
     for m in reg.get("models", []):
+        if m.get("status") != "ready":
+            continue
         fit = (m.get("langFit") or {}).get(language)
         if fit is None:
             continue
-        cands.append((0 if m.get("status") == "ready" else 1, rank.get(fit, 5), m))
-    cands.sort(key=lambda x: (x[0], x[1]))
-    return [m for _, _, m in cands]
+        cands.append((rank.get(fit, 5), m))
+    cands.sort(key=lambda x: x[0])
+    return [m for _, m in cands]
