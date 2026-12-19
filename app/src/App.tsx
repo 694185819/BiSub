@@ -933,6 +933,19 @@ export default function App() {
   useEffect(() => {
     let raf = 0
     const loop = () => {
+      // selection-end auto-stop: checked regardless of playingRef (state may lag a frame)
+      const v0 = videoRef.current
+      if (v0 && stopAtRef.current != null && !v0.paused) {
+        const m0 = Math.round(v0.currentTime * 1000)
+        const stop0 = stopAtRef.current
+        if (m0 >= stop0 - 5) {
+          try { v0.pause(); v0.currentTime = stop0 / 1000 } catch (e) { /* ignore */ }
+          stopAtRef.current = null
+          curRef.current = stop0
+          setCurrentMs(stop0)
+          setPlaying(false)
+        }
+      }
       if (playingRef.current) {
         const v = videoRef.current
         if (v) {
@@ -943,15 +956,6 @@ export default function App() {
           if (vv && dur && vv.e - vv.s < dur - 1 && (ms > vv.e - 150 || ms < vv.s)) {
             const sp = vv.e - vv.s
             setView(normView(ms - sp * 0.08, ms + sp * 0.92, dur))
-          }
-          // stop at the end of the selected cue(s) when playing a selection
-          const stop = stopAtRef.current
-          if (stop != null && ms >= stop - 5) {
-            try { v.pause(); v.currentTime = stop / 1000 } catch (e) { /* ignore */ }
-            stopAtRef.current = null
-            curRef.current = stop
-            setCurrentMs(stop)
-            setPlaying(false)
           }
         }
         draw()
@@ -1066,8 +1070,12 @@ export default function App() {
       const sel = selectedRef.current
       const pr = projectRef.current
       const tr = pr?.tracks.find((t) => t.id === activeTrackRef.current) || pr?.tracks[0]
-      if (tr && sel.length) {
-        const picked = tr.segments.filter((s) => sel.includes(s.id))
+      if (sel.length) {
+        let picked = tr ? tr.segments.filter((s) => sel.includes(s.id)) : []
+        if (!picked.length) {
+          // selection may come from another track (e.g. 双语双列 shows main-track rows while active track is 副轨)
+          for (const tt of pr?.tracks || []) picked = picked.concat(tt.segments.filter((s) => sel.includes(s.id)))
+        }
         if (picked.length) {
           const a = Math.min(...picked.map((s) => s.start))
           const b = Math.max(...picked.map((s) => s.end))
@@ -1083,6 +1091,18 @@ export default function App() {
       stopAtRef.current = stop
       v.play().then(() => setPlaying(true)).catch(() => {})
     } else { v.pause(); setPlaying(false); stopAtRef.current = null }
+  }, [])
+
+  const playCue = useCallback((seg: Seg) => {
+    const v = videoRef.current
+    if (!v) return
+    setSelected([seg.id])
+    selectedRef.current = [seg.id]
+    stopAtRef.current = seg.end
+    curRef.current = seg.start
+    try { v.currentTime = seg.start / 1000 } catch (e) { /* ignore */ }
+    setCurrentMs(seg.start)
+    v.play().then(() => setPlaying(true)).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -1298,7 +1318,7 @@ export default function App() {
           <div className="player">
             {media ? (
               <>
-                <video ref={videoRef} src={mediaUrl || undefined} controls={false} onLoadedMetadata={() => { const ms = pendingSeekRef.current; if (ms != null) applySeek(ms) }} onTimeUpdate={(e) => { const ms = Math.round((e.target as HTMLVideoElement).currentTime * 1000); curRef.current = ms; if (!playingRef.current) setCurrentMs(ms) }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} style={{ width: '100%', maxHeight: '100%' }} />
+                <video ref={videoRef} src={mediaUrl || undefined} controls={false} onLoadedMetadata={() => { const ms = pendingSeekRef.current; if (ms != null) applySeek(ms) }} onTimeUpdate={(e) => { const el = e.target as HTMLVideoElement; const ms = Math.round(el.currentTime * 1000); curRef.current = ms; if (!playingRef.current) setCurrentMs(ms); const st = stopAtRef.current; if (st != null && ms >= st - 5) { try { el.pause(); el.currentTime = st / 1000 } catch (err) { /* ignore */ } stopAtRef.current = null; curRef.current = st; setCurrentMs(st); setPlaying(false) } }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} style={{ width: '100%', maxHeight: '100%' }} />
                 {needsProxy && (
                   <div className="placeholder" style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,13,0.9)' }}>
                     <div>该格式（{media.path.split('.').pop()}）浏览器内核无法直接播放</div>
@@ -1405,7 +1425,7 @@ export default function App() {
                       onChangeText={(v) => updateSeg(s.id, { text: v })}
                       onChangeStart={(v) => { const ms = parseTime(v); if (ms !== null) updateSeg(s.id, { start: Math.min(ms, s.end - 1) }) }}
                       onChangeEnd={(v) => { const ms = parseTime(v); if (ms !== null) updateSeg(s.id, { end: Math.max(ms, s.start + 1) }) }}
-                      onSeek={() => { seek(s.start); const v = videoRef.current; if (v) v.play().then(() => setPlaying(true)).catch(() => {}) }}
+                      onSeek={() => playCue(s)}
                     />
                   ))}
                 </tbody>

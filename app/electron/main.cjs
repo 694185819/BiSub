@@ -224,6 +224,48 @@ function createWindow() {
         app.quit()
       }, 6500)
     }
+    if (argValue('--selftest-stop') === '1') {
+      const wcs = win.webContents
+      const sl = (ms) => new Promise((r) => setTimeout(r, ms))
+      setTimeout(async () => {
+        try {
+          const rr = await wcs.executeJavaScript('(() => { const r = document.querySelector("table.cues tbody tr").getBoundingClientRect(); return [r.left, r.top, r.width, r.height] })()')
+          const cx = Math.round(rr[0] + rr[2] * 0.6), cy = Math.round(rr[1] + rr[3] / 2)
+          wcs.sendInputEvent({ type: 'mouseMove', x: cx, y: cy })
+          wcs.sendInputEvent({ type: 'mouseDown', x: cx, y: cy, button: 'left', clickCount: 1 })
+          wcs.sendInputEvent({ type: 'mouseUp', x: cx, y: cy, button: 'left', clickCount: 1 })
+          await sl(500)
+          wcs.sendInputEvent({ type: 'keyDown', keyCode: 'Space' })
+          wcs.sendInputEvent({ type: 'keyUp', keyCode: 'Space' })
+          await sl(500)
+          console.log('[selftest-stop] after-space ' + JSON.stringify(await wcs.executeJavaScript('(() => { const v=document.querySelector("video"); return {paused:v.paused, t:Math.round(v.currentTime*1000), active: document.activeElement && document.activeElement.tagName} })()')))
+          await sl(2500)
+          console.log('[selftest-stop] after-2500 ' + JSON.stringify(await wcs.executeJavaScript('(() => { const v=document.querySelector("video"); return {paused:v.paused, t:Math.round(v.currentTime*1000)} })()')))
+          // ▶ button path (playCue)
+          await wcs.executeJavaScript('(() => { const b=[...document.querySelectorAll("button")].find(x=>x.textContent==="▶"); if(b) b.click(); return !!b })()')
+          await sl(500)
+          console.log('[selftest-stop] playbtn-500 ' + JSON.stringify(await wcs.executeJavaScript('(() => { const v=document.querySelector("video"); return {paused:v.paused, t:Math.round(v.currentTime*1000)} })()')))
+          await sl(2500)
+          console.log('[selftest-stop] playbtn-3000 ' + JSON.stringify(await wcs.executeJavaScript('(() => { const v=document.querySelector("video"); return {paused:v.paused, t:Math.round(v.currentTime*1000)} })()')))
+          // 双语双列 view path: click view toggle, select row, space
+          await wcs.executeJavaScript('(() => { const b=[...document.querySelectorAll("button")].find(x=>x.textContent==="双语双列"); if(b) b.click(); return !!b })()')
+          await sl(600)
+          const rr2 = await wcs.executeJavaScript('(() => { const r = document.querySelector("table.cues tbody tr").getBoundingClientRect(); return [r.left, r.top, r.width, r.height] })()')
+          const cx2 = Math.round(rr2[0] + rr2[2] * 0.3), cy2 = Math.round(rr2[1] + rr2[3] / 2)
+          wcs.sendInputEvent({ type: 'mouseMove', x: cx2, y: cy2 })
+          wcs.sendInputEvent({ type: 'mouseDown', x: cx2, y: cy2, button: 'left', clickCount: 1 })
+          wcs.sendInputEvent({ type: 'mouseUp', x: cx2, y: cy2, button: 'left', clickCount: 1 })
+          await sl(500)
+          wcs.sendInputEvent({ type: 'keyDown', keyCode: 'Space' })
+          wcs.sendInputEvent({ type: 'keyUp', keyCode: 'Space' })
+          await sl(500)
+          console.log('[selftest-stop] bilingual-space ' + JSON.stringify(await wcs.executeJavaScript('(() => { const v=document.querySelector("video"); return {paused:v.paused, t:Math.round(v.currentTime*1000), sel: document.querySelectorAll("tr.sel").length} })()')))
+          await sl(2500)
+          console.log('[selftest-stop] bilingual-stop ' + JSON.stringify(await wcs.executeJavaScript('(() => { const v=document.querySelector("video"); return {paused:v.paused, t:Math.round(v.currentTime*1000)} })()')))
+        } catch (e) { console.log('[selftest-stop] ERR ' + e) }
+        app.quit()
+      }, 6500)
+    }
     if (argValue('--selftest-replace') === '1') {
       const wcr = win.webContents
       const sleep3 = (ms) => new Promise((r) => setTimeout(r, ms))
