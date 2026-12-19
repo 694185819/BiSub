@@ -228,6 +228,23 @@ function createWindow() {
         app.quit()
       }, 6500)
     }
+    if (argValue('--selftest-wheel') === '1') {
+      const wcw = win.webContents
+      const slw = (ms) => new Promise((r) => setTimeout(r, ms))
+      setTimeout(async () => {
+        try {
+          const v0 = await wcw.executeJavaScript("(() => { const s=window.__bsub.state().view; return s ? [s.s, s.e] : null })()")
+          await wcw.executeJavaScript("(() => { const c=document.querySelector('canvas.wave'); const r=c.getBoundingClientRect(); c.dispatchEvent(new WheelEvent('wheel',{deltaY:100,bubbles:true,cancelable:true,clientX:r.left+r.width/2,clientY:r.top+40})); return 1 })()")
+          await slw(400)
+          const v1 = await wcw.executeJavaScript("(() => { const s=window.__bsub.state().view; return s ? [s.s, s.e] : null })()")
+          await wcw.executeJavaScript("(() => { const c=document.querySelector('canvas.wave'); const r=c.getBoundingClientRect(); c.dispatchEvent(new WheelEvent('wheel',{deltaY:-100,ctrlKey:true,bubbles:true,cancelable:true,clientX:r.left+r.width*0.5,clientY:r.top+40})); return 1 })()")
+          await slw(400)
+          const v2 = await wcw.executeJavaScript("(() => { const s=window.__bsub.state().view; return s ? [s.s, s.e] : null })()")
+          console.log('[selftest-wheel] v0=' + JSON.stringify(v0) + ' afterWheel=' + JSON.stringify(v1) + ' afterCtrlWheel=' + JSON.stringify(v2))
+        } catch(e) { console.log('[selftest-wheel] ERR ' + e) }
+        app.quit()
+      }, 6500)
+    }
     if (argValue('--selftest-next') === '1') {
       const wcn = win.webContents
       const sln = (ms) => new Promise((r) => setTimeout(r, ms))

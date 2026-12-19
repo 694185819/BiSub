@@ -989,17 +989,19 @@ export default function App() {
       const r = c.getBoundingClientRect()
       const frac = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width))
       const v = viewRef.current || { s: 0, e: dur }
-      if (ev.shiftKey || ev.deltaX) {
-        // Shift + wheel (or horizontal wheel) = pan the view
-        const d = ev.deltaY || ev.deltaX
-        const span = v.e - v.s
-        const ns = Math.max(0, Math.min(dur - span, v.s + Math.sign(d) * span * 0.15))
-        setView({ s: ns, e: ns + span })
+      if (ev.ctrlKey || ev.metaKey) {
+        // Ctrl + wheel = zoom around the cursor
+        const factor = Math.exp(Math.sign(ev.deltaY) * Math.min(240, Math.abs(ev.deltaY)) * 0.0022)
+        const nv = zoomView(v, frac, factor, dur)
+        setView(nv.e - nv.s >= dur - 1 ? null : nv)
         return
       }
-      const factor = Math.exp(Math.sign(ev.deltaY) * Math.min(240, Math.abs(ev.deltaY)) * 0.0022)
-      const nv = zoomView(v, frac, factor, dur)
-      setView(nv.e - nv.s >= dur - 1 ? null : nv)
+      // normal wheel = horizontal pan (down / right → forward in time)
+      const d = Math.abs(ev.deltaY) >= Math.abs(ev.deltaX) ? ev.deltaY : ev.deltaX
+      if (!d) return
+      const span = v.e - v.s
+      const ns = Math.max(0, Math.min(dur - span, v.s + Math.sign(d) * span * 0.15))
+      setView({ s: ns, e: ns + span })
     }
     c.addEventListener('wheel', onWheel, { passive: false })
     return () => c.removeEventListener('wheel', onWheel)
@@ -1672,7 +1674,7 @@ export default function App() {
 
       <div className="wavewrap">
         <div className="wavehint">
-          <span>波形 · 滚轮缩放 · 左键设所选句开头 / 右键设结尾 · 拖边缘微调</span>
+          <span>波形 · 滚轮 左右移动 / Ctrl+滚轮 缩放 · 左键设所选句开头 / 右键设结尾 · 拖边缘微调</span>
           <span>视窗 {view ? `${fmtShort(view.s)}–${fmtShort(view.e)}` : '全览'} · 时长 {fmt(project?.media?.duration || 0)}</span>
           <button onClick={() => zoomBy(0.5)} title="放大">放大 +</button>
           <button onClick={() => zoomBy(2)} title="缩小">缩小 −</button>
@@ -1681,7 +1683,7 @@ export default function App() {
           <button onClick={() => setSpecMode((v) => !v)} title="切换 波形 / 频谱（辅音、气声看频谱更清楚）">{specMode ? '波形视图' : '频谱视图'}</button>
           <button onClick={() => setTxtOverlay((v) => !v)} title="在轨道内显示每句的文本（上=中文 主轨，下=日文 副轨，框对应句的起止）；双击文字框可编辑">{txtOverlay ? '隐藏字幕文字' : '显示字幕文字'}</button>
           <span>空格 播放所选（到所选结尾自动停）· B 拆分 · C 合并 · Del 删除 · Ctrl+Z/Y 撤销 · Ctrl/Shift 多选</span>
-          <span>↑↓ 换句 · Alt+←→ 微调 start 10ms（+Shift 改 end）· Shift+滚轮 平移 · Ctrl+S 保存 · Ctrl+Shift+S 另存</span>
+          <span>↑↓ 换句 · Alt+←→ 微调 start 10ms（+Shift 改 end）· Ctrl+S 保存 · Ctrl+Shift+S 另存</span>
         </div>
         <div style={{ position: 'relative' }}>
           <canvas ref={canvasRef} className="wave" onMouseDown={onCanvasDown} onContextMenu={(e) => e.preventDefault()} onDoubleClick={onCanvasDblClick} />
