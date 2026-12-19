@@ -1,4 +1,4 @@
-import { splitSegmentText, mergeSegments, findCueAt } from '../app/src/ops.ts'
+import { splitSegmentText, mergeSegments, findCueAt, similarity } from '../app/src/ops.ts'
 
 function eq(a, b, msg) {
   if (a !== b && JSON.stringify(a) !== JSON.stringify(b)) {
@@ -26,3 +26,10 @@ const segs = [{ id: 'x', start: 1000, end: 2000, text: '' }]
 eq(findCueAt(segs, 1500)?.id, 'x', '命中区间中间')
 eq(findCueAt(segs, 1020), null, '太靠边不拆')
 eq(findCueAt(segs, 2000), null, '边界不拆')
+
+// similarity
+eq(similarity('おい! どこ見てやがる', 'おいどこ見てやがる'), 1, '相似度忽略标点空格')
+eq(similarity('', 'x'), 0, '空文本相似度 0')
+eq(similarity('', ''), 1, '都空算一致')
+eq(Math.round(similarity('足りねぇ', '足りぬ') * 100), 50, '足りねぇ vs 足りぬ = 50%')
+eq(similarity('あいうえお', 'かきくけこ') < 0.2, true, '完全不同很低')

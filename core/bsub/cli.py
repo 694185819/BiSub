@@ -69,7 +69,8 @@ def cmd_parse_sub(a):
 def cmd_transcribe(a):
     from .asr import transcribe_media
     res = transcribe_media(a.media, audio_track=a.track, model=a.model, language=a.lang,
-                           hotwords=(a.hotwords.split(",") if a.hotwords else None))
+                           hotwords=(a.hotwords.split(",") if a.hotwords else None),
+                           recipe=(a.recipe or "raw"))
     pr = media_probe(a.media)
     proj = projmod.new_project(a.media, duration=pr["duration"], language=a.lang, audio_track=a.track)
     t = projmod.track(proj, "main")
@@ -80,7 +81,8 @@ def cmd_transcribe(a):
             "start": s["start"], "end": s["end"], "text": s["text"], "words": s.get("words", []),
         })
     proj["asr"] = {"engine": "faster-whisper", "model": a.model, "language": a.lang,
-                   "recipe": "raw", "hotwords": (a.hotwords.split(",") if a.hotwords else [])}
+                   "recipe": (a.recipe or "raw"),
+                   "hotwords": (a.hotwords.split(",") if a.hotwords else [])}
     projmod.save(proj, a.out)
     out({"ok": True, "out": a.out, "segments": len(t["segments"]), "project": proj})
 
@@ -92,8 +94,36 @@ def cmd_relisten(a):
     res = relisten(proj, ids, mode=a.mode, model=a.model,
                    language=(a.lang or None), padding_ms=a.padding,
                    hotwords=(a.hotwords.split(",") if a.hotwords else None),
-                   track_id=a.track_id)
+                   track_id=a.track_id, recipe=(a.recipe or "raw"))
     out({"ok": True, "results": res})
+
+
+def cmd_qa(a):
+    from . import qa as qamod
+    from .asr import relisten
+    proj = projmod.load(a.project)
+    t = projmod.track(proj, a.track or "main")
+    if t is None:
+        raise SystemExit("track not found")
+    segs = t["segments"]
+    result = {"track": t["id"], "structural": qamod.structural(segs)}
+    if a.ids:
+        want = set(x.strip() for x in a.ids.split(",") if x.strip())
+        segs = [s for s in segs if s["id"] in want]
+    if a.asr and segs:
+        res = relisten(proj, [s["id"] for s in segs], mode="per-cue", model=a.model,
+                       language=(a.lang or None), track_id=t["id"], recipe=(a.recipe or "raw"))
+        result["asr"] = qamod.asr_compare(segs, res, a.sim)
+    result["counts"] = {"structural": len(result["structural"]), "asr": len(result.get("asr") or [])}
+    out(result)
+
+
+def cmd_patch(a):
+    from .patch import apply as patch_apply
+    proj = projmod.load(a.project)
+    res = patch_apply(a.target, proj, track_id=a.track, style=a.style, write=a.write,
+                      backup_dir=a.backup_dir or None)
+    out({"ok": True, "target": a.target, **res})
 
 
 def cmd_export(a):
@@ -219,12 +249,23 @@ def main(argv=None):
     sp = sub.add_parser("parse-sub"); sp.add_argument("file"); sp.set_defaults(fn=cmd_parse_sub)
     sp = sub.add_parser("transcribe"); sp.add_argument("media"); sp.add_argument("--track", type=int, default=0)
     sp.add_argument("--lang", default="ja"); sp.add_argument("--model", default="large-v3")
-    sp.add_argument("--hotwords", default=""); sp.add_argument("--out", required=True); sp.set_defaults(fn=cmd_transcribe)
+    sp.add_argument("--hotwords", default=""); sp.add_argument("--out", required=True)
+    sp.add_argument("--recipe", default="raw"); sp.set_defaults(fn=cmd_transcribe)
     sp = sub.add_parser("relisten"); sp.add_argument("project"); sp.add_argument("--ids", required=True)
     sp.add_argument("--mode", default="per-cue", choices=["per-cue", "range"])
     sp.add_argument("--model", default="large-v3"); sp.add_argument("--lang", default="")
     sp.add_argument("--padding", type=int, default=350); sp.add_argument("--hotwords", default="")
-    sp.add_argument("--track-id", default="main"); sp.set_defaults(fn=cmd_relisten)
+    sp.add_argument("--track-id", default="main"); sp.add_argument("--recipe", default="raw")
+    sp.set_defaults(fn=cmd_relisten)
+    sp = sub.add_parser("qa"); sp.add_argument("project"); sp.add_argument("--track", default="main")
+    sp.add_argument("--asr", action="store_true"); sp.add_argument("--ids", default="")
+    sp.add_argument("--model", default="large-v3"); sp.add_argument("--lang", default="")
+    sp.add_argument("--sim", type=float, default=0.6); sp.add_argument("--recipe", default="raw")
+    sp.set_defaults(fn=cmd_qa)
+    sp = sub.add_parser("patch"); sp.add_argument("target"); sp.add_argument("--project", required=True)
+    sp.add_argument("--track", default="main"); sp.add_argument("--style", default="")
+    sp.add_argument("--write", action="store_true"); sp.add_argument("--backup-dir", default="")
+    sp.set_defaults(fn=cmd_patch)
     sp = sub.add_parser("export"); sp.add_argument("project"); sp.add_argument("--format", default="ass", choices=["ass", "srt"])
     sp.add_argument("--out", required=True); sp.add_argument("--secondary", default="")
     sp.add_argument("--title", default="BiSub"); sp.set_defaults(fn=cmd_export)

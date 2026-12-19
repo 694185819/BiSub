@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { splitSegmentText, mergeSegments, findCueAt } from './ops'
+import { splitSegmentText, mergeSegments, findCueAt, similarity } from './ops'
 
 declare global {
   interface Window {
@@ -78,6 +78,8 @@ export default function App() {
   const [err, setErr] = useState('')
   const [model, setModel] = useState('large-v3')
   const [lang, setLang] = useState('ja')
+  const [recipe, setRecipe] = useState('raw')
+  const [onlyDiff, setOnlyDiff] = useState(true)
   const [hotwords, setHotwords] = useState('コルシカ,ウォリック,トワイライツ,ノーマル,タグ付き')
   const [models, setModels] = useState<any[]>([])
   const [relisten, setRelisten] = useState<{ results: any[] } | null>(null)
@@ -351,7 +353,7 @@ export default function App() {
     setBusy('ASR 转写中（可能需 1-3 分钟）…'); setErr('')
     try {
       const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-asr.json'
-      const r = await window.bsub.runCore(['transcribe', media.path, '--track', String(media.audioTrack), '--lang', lang, '--model', model, '--hotwords', hotwords, '--out', tmp])
+      const r = await window.bsub.runCore(['transcribe', media.path, '--track', String(media.audioTrack), '--lang', lang, '--model', model, '--hotwords', hotwords, '--recipe', recipe, '--out', tmp])
       if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
       const prj: Project = r.json.project
       setProject(prj)
@@ -360,7 +362,7 @@ export default function App() {
       setHistory([]); setHip(-1)
       setBusy(`ASR 完成：${prj.tracks[0].segments.length} 条`)
     } catch (e: any) { setErr(String(e)); setBusy('') }
-  }, [media, lang, model, hotwords])
+  }, [media, lang, model, hotwords, recipe])
 
   const relistenSel = useCallback(async (mode: 'per-cue' | 'range') => {
     if (!project || !selected.length) return
@@ -369,11 +371,11 @@ export default function App() {
     try {
       const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-rt.json'
       await window.bsub.writeFile(tmp, JSON.stringify(project))
-      const r = await window.bsub.runCore(['relisten', tmp, '--ids', ids.join(','), '--mode', mode, '--lang', lang, '--model', model, '--hotwords', hotwords])
+      const r = await window.bsub.runCore(['relisten', tmp, '--ids', ids.join(','), '--mode', mode, '--lang', lang, '--model', model, '--hotwords', hotwords, '--recipe', recipe])
       if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
       setRelisten({ results: r.json.results || [] })
     } catch (e: any) { setErr(String(e)) } finally { setBusy('') }
-  }, [project, selected, lang, model, hotwords])
+  }, [project, selected, lang, model, hotwords, recipe])
 
   const applyRelisten = useCallback((res: any, all: boolean) => {
     mutate((p) => {
@@ -637,6 +639,12 @@ export default function App() {
         <select value={model} onChange={(e) => setModel(e.target.value)} title="ASR 模型">
           {[...new Set(['large-v3', 'kotoba-tech/kotoba-whisper-v2.0-faster', 'flyfront/anime-whisper-faster', 'mobiuslabsgmbh/faster-whisper-large-v3-turbo', ...models.map((m) => m.model)])].map((m: any) => <option key={m} value={m}>{m}</option>)}
         </select>
+        <select value={recipe} onChange={(e) => setRecipe(e.target.value)} title="音频预处理（识别用音轨；改动后会自动重新解码并缓存）">
+          <option value="raw">原始音轨</option>
+          <option value="loudnorm">响度归一</option>
+          <option value="denoise">降噪</option>
+          <option value="loudnorm+denoise">响度+降噪</option>
+        </select>
         <button className="primary" onClick={runASR} disabled={!media || !!busy} title="对整段媒体跑 ASR，覆盖主轨">ASR 转写整集</button>
         <button className="primary" onClick={() => relistenSel('per-cue')} disabled={!project || !selected.length || !!busy}>重听所选</button>
         <button onClick={() => relistenSel('range')} disabled={!project || !selected.length || !!busy} title="连续选区合成一段音频识别，按词级时间重新分配">整段重听</button>
@@ -727,27 +735,40 @@ export default function App() {
             )}
           </div>
 
-          {relisten && (
-            <div className="relisten">
-              <h3>重听结果（{relisten.results.length}）</h3>
-              {relisten.results.map((r) => {
-                const old = segs.find((s) => s.id === r.id)?.text || ''
-                return (
+          {relisten && (() => {
+            const rows = relisten.results.map((r) => {
+              const seg = segs.find((s) => s.id === r.id)
+              const old = seg?.text || ''
+              const sim = similarity(old, r.newText || '')
+              return { r, seg, old, sim }
+            })
+            const isDiff = (x: { sim: number; r: any }) => x.sim < 0.8 || !x.r.newText
+            const shown = onlyDiff ? rows.filter(isDiff) : rows
+            const nDiff = rows.filter(isDiff).length
+            return (
+              <div className="relisten">
+                <h3>重听结果（{rows.length}，差异 {nDiff}）
+                  <label style={{ fontSize: 12, marginLeft: 10, color: 'var(--dim)', fontWeight: 400 }}>
+                    <input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} /> 只看差异(&lt;80%)
+                  </label>
+                </h3>
+                {shown.length === 0 && <div style={{ color: 'var(--dim)' }}>所选范围与识别结果基本一致。</div>}
+                {shown.map(({ r, seg, old, sim }) => (
                   <div className="rrow" key={r.id}>
-                    <span className="tag">{r.id} · {fmt(segs.find((s) => s.id === r.id)?.start || 0)}</span>
+                    <span className="tag">{r.id} · {fmt(seg?.start || 0)}</span>
                     <span className="old">{old}</span>
                     <span className="new">{r.newText || '（无）'}</span>
-                    <span className="conf">{r.confidence}</span>
+                    <span className="conf" style={{ color: sim < 0.6 ? '#e07a7a' : sim < 0.8 ? '#e0b36a' : '#7fc98a' }}>{Math.round(sim * 100)}%</span>
                     <button onClick={() => applyRelisten(r, false)} disabled={!r.newText}>采用</button>
                   </div>
-                )
-              })}
-              <div style={{ marginTop: 6, display: 'flex', gap: 8 }}>
-                <button className="primary" onClick={() => applyRelisten(null, true)}>全部采用</button>
-                <button onClick={() => setRelisten(null)}>关闭</button>
+                ))}
+                <div style={{ marginTop: 6, display: 'flex', gap: 8 }}>
+                  <button className="primary" onClick={() => applyRelisten(null, true)}>全部采用</button>
+                  <button onClick={() => setRelisten(null)}>关闭</button>
+                </div>
               </div>
-            </div>
-          )}
+            )
+          })()}
         </div>
       </div>
 

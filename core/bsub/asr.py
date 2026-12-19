@@ -68,12 +68,12 @@ def transcribe(pcm, sr, model_obj, language="ja", beam_size=5, vad=True,
 
 
 def transcribe_media(media, audio_track=0, model=DEFAULT_MODEL, language="ja",
-                     hotwords=None, with_words=True):
-    wav = ensure_wav(media, audio_track)
+                     hotwords=None, with_words=True, recipe="raw"):
+    wav = ensure_wav(media, audio_track, recipe=recipe)
     pcm, sr = read_wav(wav)
     m = load_model(model)
     segs = transcribe(pcm, sr, m, language=language, hotwords=hotwords, word_timestamps=with_words)
-    return {"language": language, "model": model, "segments": segs}
+    return {"language": language, "model": model, "recipe": recipe, "segments": segs}
 
 
 def _confidence(segs):
@@ -86,7 +86,7 @@ def _confidence(segs):
 
 
 def relisten(project, ids, mode="per-cue", model=DEFAULT_MODEL, language=None,
-             padding_ms=350, hotwords=None, track_id="main"):
+             padding_ms=350, hotwords=None, track_id="main", recipe="raw"):
     """Re-recognize selected segments.
 
     per-cue: each segment's [start-pad, end+pad] is transcribed on its own.
@@ -102,7 +102,7 @@ def relisten(project, ids, mode="per-cue", model=DEFAULT_MODEL, language=None,
         raise ValueError("track not found: %s" % track_id)
     media = project["media"]["path"]
     track_no = project["media"].get("audioTrack", 0)
-    wav = ensure_wav(media, track_no)
+    wav = ensure_wav(media, track_no, recipe=recipe)
     pcm, sr = read_wav(wav)
     lang = language or t.get("language") or project.get("asr", {}).get("language") or "ja"
     m = load_model(model)

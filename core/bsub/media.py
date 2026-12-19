@@ -64,15 +64,34 @@ def cache_dir():
     return d
 
 
-def ensure_wav(media, audio_track=0, sr=16000):
-    """Decode the selected audio stream to 16k mono s16 WAV (cached) and return its path."""
+RECIPES = {
+    "raw": None,
+    "loudnorm": "loudnorm=I=-16:TP=-1.5:LRA=11",
+    "denoise": "highpass=f=80,afftdn=nf=-25",
+    "loudnorm+denoise": "highpass=f=80,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11",
+}
+
+
+def ensure_wav(media, audio_track=0, sr=16000, recipe="raw"):
+    """Decode the selected audio stream to 16k mono s16 WAV (cached) and return its path.
+
+    recipe: raw | loudnorm | denoise | loudnorm+denoise (FFmpeg audio filter chain).
+    """
+    recipe = recipe or "raw"
+    if recipe not in RECIPES:
+        raise ValueError("unknown recipe: %s" % recipe)
     key = cache_key(media, audio_track)
-    out = os.path.join(cache_dir(), "a%d_%s_%dk.wav" % (audio_track, key, sr // 1000))
+    tag = "" if recipe == "raw" else "_" + recipe.replace("+", "-")
+    out = os.path.join(cache_dir(), "a%d_%s%s_%dk.wav" % (audio_track, key, tag, sr // 1000))
     if os.path.exists(out) and os.path.getsize(out) > 1000:
         return out
     tmp = out + ".part.wav"
-    _run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-i", media,
-          "-map", "0:a:%d" % audio_track, "-ac", "1", "-ar", str(sr), "-c:a", "pcm_s16le", tmp])
+    cmd = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-i", media,
+           "-map", "0:a:%d" % audio_track]
+    if RECIPES[recipe]:
+        cmd += ["-af", RECIPES[recipe]]
+    cmd += ["-ac", "1", "-ar", str(sr), "-c:a", "pcm_s16le", tmp]
+    _run(cmd)
     os.replace(tmp, out)
     return out
 

@@ -1,0 +1,100 @@
+# -*- coding: utf-8 -*-
+"""In-place patch of an existing ASS file from a project.
+
+GANGSTA rule: only the target style's lines are rewritten; every other line, the style block,
+timings and tags stay byte-for-byte identical; each rewritten line is verified against the text
+recorded at import (`orig`); a backup is written outside the subtitle folder; default is dry-run.
+"""
+import io
+import os
+import re
+import shutil
+import time
+
+from .ass import parse_ass
+from .media import cache_dir
+from .timeutil import to_ms
+
+TAG = re.compile(r"\{[^}]*\}")
+LEAD_TAG = re.compile(r"^((?:\{[^}]*\})+)")
+
+
+def _plain(raw):
+    return TAG.sub("", raw).replace("\\N", " ").replace("\\n", " ").strip()
+
+
+def apply(target, project, track_id="main", style=None, write=False, backup_dir=None):
+    """Rewrite the target ASS lines of `style` with the project track's text.
+
+    Returns {'changed': [...], 'unchanged': n, 'missing': [...], 'skipped': [...],
+             'backup': path|None}.
+    """
+    t = None
+    for tr in project.get("tracks", []):
+        if tr["id"] == track_id:
+            t = tr
+            break
+    if t is None:
+        raise ValueError("track not found: %s" % track_id)
+    style = style or t.get("name") or "日文"
+    raw_bytes = open(target, "rb").read()
+    bom = raw_bytes.startswith(b"\xef\xbb\xbf")
+    text = raw_bytes.decode("utf-8-sig")
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.split(nl)
+
+    parsed = parse_ass(text)
+    evs = parsed["events"]
+    # map project segments by start ms
+    seg_by_start = {}
+    for s in t.get("segments", []):
+        seg_by_start.setdefault(int(s["start"]), []).append(s)
+
+    ev_i = 0
+    changed, skipped, missing = [], [], []
+    seen_starts = set()
+    for i, ln in enumerate(lines):
+        if not ln.startswith("Dialogue:"):
+            continue
+        e = evs[ev_i] if ev_i < len(evs) else None
+        ev_i += 1
+        if e is None or e["style"] != style:
+            continue
+        key = int(e["start"])
+        cands = seg_by_start.get(key)
+        if not cands:
+            missing.append({"start": key, "text": e["text"]})
+            continue
+        seg = cands[0]
+        seen_starts.add(key)
+        new = (seg.get("text") or "").replace("\n", " ")
+        old_plain = _plain(e["raw"])
+        if _plain(new) == _plain(old_plain):
+            continue
+        orig = seg.get("orig")
+        if orig is not None and _plain(orig) != _plain(old_plain):
+            skipped.append({"start": key, "file": old_plain[:40], "orig": _plain(orig)[:40], "new": new[:40]})
+            continue
+        f = ln.split(",", 9)
+        lead = LEAD_TAG.match(f[9])
+        f[9] = (lead.group(1) if lead else "") + new
+        lines[i] = ",".join(f)
+        changed.append({"start": key, "style": style, "old": old_plain, "new": new})
+
+    for key, segs in seg_by_start.items():
+        if key not in seen_starts:
+            missing.append({"start": key, "text": (segs[0].get("text") or "")[:40]})
+
+    backup = None
+    if write and changed:
+        bdir = backup_dir or os.path.join(cache_dir(), "patch_backups")
+        os.makedirs(bdir, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        backup = os.path.join(bdir, os.path.basename(target) + "." + stamp + ".ass")
+        shutil.copy2(target, backup)
+        data = nl.join(lines).encode("utf-8")
+        if bom:
+            data = b"\xef\xbb\xbf" + data
+        open(target, "wb").write(data)
+    return {"changed": changed, "skipped": skipped, "missing": missing, "backup": backup,
+            "mode": "write" if write else "dry-run"}
