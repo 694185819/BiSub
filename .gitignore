@@ -1,0 +1,8 @@
+app/node_modules/
+app/dist/
+app/*.log
+app/.tmp/
+docs/shot-*.png
+__pycache__/
+*.pyc
+.venv/

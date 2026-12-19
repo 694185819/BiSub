@@ -1,0 +1,166 @@
+const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, Menu } = require('electron')
+const path = require('node:path')
+const fs = require('node:fs')
+const { pathToFileURL } = require('node:url')
+const { spawn } = require('node:child_process')
+
+const APP_DIR = path.join(__dirname, '..')
+const CORE_DIR = path.join(APP_DIR, '..', 'core')
+
+function findPython() {
+  const cands = [
+    process.env.BSUB_PYTHON,
+    'C:\\Users\\Administrator\\.dsh\\dsh-runtimes\\dsh-primary-runtime\\dependencies\\python\\python.exe',
+    'python',
+    'python3',
+  ].filter(Boolean)
+  for (const p of cands) {
+    try {
+      if (p === 'python' || p === 'python3' || fs.existsSync(p)) return p
+    } catch (e) { /* ignore */ }
+  }
+  return 'python'
+}
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'bsub-media', privileges: { secure: true, supportFetchAPI: true, stream: true, bypassCSP: true } },
+])
+
+let win = null
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1500,
+    height: 940,
+    minWidth: 1100,
+    minHeight: 700,
+    backgroundColor: '#14161a',
+    title: 'BiSub 双语字幕工作台',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+    },
+  })
+  const devUrl = process.env.VITE_DEV_SERVER_URL
+  if (devUrl) {
+    win.loadURL(devUrl)
+  } else {
+    win.loadFile(path.join(APP_DIR, 'dist', 'index.html'))
+  }
+  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' } })
+}
+
+app.whenReady().then(() => {
+  Menu.setApplicationMenu(null)
+  protocol.handle('bsub-media', (request) => {
+    try {
+      const u = new URL(request.url)
+      const p = decodeURIComponent(u.searchParams.get('p') || '')
+      if (!p) return new Response('bad request', { status: 400 })
+      return net.fetch(pathToFileURL(p).toString(), { bypassCustomProtocolHandlers: true })
+    } catch (e) {
+      return new Response(String(e), { status: 500 })
+    }
+  })
+
+  ipcMain.handle('dialog:openMedia', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '选择视频或音轨',
+      properties: ['openFile'],
+      filters: [
+        { name: '媒体', extensions: ['mp4', 'mkv', 'm2ts', 'ts', 'mov', 'webm', 'avi', 'mp3', 'm4a', 'wav', 'flac', 'aac', 'ogg', 'opus', 'mka'] },
+        { name: '全部', extensions: ['*'] },
+      ],
+    })
+    return r.canceled ? null : r.filePaths[0]
+  })
+
+  ipcMain.handle('dialog:openSubtitle', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '导入字幕',
+      properties: ['openFile'],
+      filters: [{ name: '字幕', extensions: ['ass', 'ssa', 'srt', 'vtt'] }, { name: '全部', extensions: ['*'] }],
+    })
+    return r.canceled ? null : r.filePaths[0]
+  })
+
+  ipcMain.handle('dialog:openProject', async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: '打开工程', properties: ['openFile'],
+      filters: [{ name: 'BiSub 工程', extensions: ['json', 'bsp', 'bsub'] }],
+    })
+    return r.canceled ? null : r.filePaths[0]
+  })
+
+  ipcMain.handle('dialog:saveFile', async (_e, opts) => {
+    const r = await dialog.showSaveDialog(win, {
+      title: (opts && opts.title) || '保存',
+      defaultPath: (opts && opts.defaultPath) || undefined,
+      filters: (opts && opts.filters) || [{ name: '全部', extensions: ['*'] }],
+    })
+    return r.canceled ? null : r.filePath
+  })
+
+  ipcMain.handle('file:write', async (_e, filePath, text) => {
+    try {
+      fs.mkdirSync(path.dirname(filePath), { recursive: true })
+      fs.writeFileSync(filePath, text, 'utf8')
+      return { ok: true, path: filePath }
+    } catch (e) {
+      return { ok: false, error: String(e) }
+    }
+  })
+
+  ipcMain.handle('file:read', async (_e, filePath) => {
+    try {
+      return { ok: true, text: fs.readFileSync(filePath, 'utf8') }
+    } catch (e) {
+      return { ok: false, error: String(e) }
+    }
+  })
+
+  ipcMain.handle('core:run', async (_e, args) => {
+    return await runCore(args || [])
+  })
+
+  ipcMain.handle('shell:showItem', async (_e, filePath) => {
+    shell.showItemInFolder(filePath)
+    return true
+  })
+
+  ipcMain.handle('app:paths', async () => ({
+    userData: app.getPath('userData'),
+    temp: app.getPath('temp'),
+    core: CORE_DIR,
+    appDir: APP_DIR,
+    python: findPython(),
+  }))
+
+  createWindow()
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
+})
+
+function runCore(args) {
+  return new Promise((resolve) => {
+    const py = findPython()
+    const env = Object.assign({}, process.env, {
+      PYTHONIOENCODING: 'utf-8',
+      PYTHONPATH: CORE_DIR + (process.env.PYTHONPATH ? path.delimiter + process.env.PYTHONPATH : ''),
+    })
+    const p = spawn(py, ['-m', 'bsub.cli', ...args], { cwd: CORE_DIR, env, windowsHide: true })
+    let out = ''
+    let err = ''
+    p.stdout.on('data', (d) => { out += d.toString('utf8') })
+    p.stderr.on('data', (d) => { err += d.toString('utf8') })
+    p.on('error', (e) => resolve({ ok: false, error: String(e), stdout: out, stderr: err }))
+    p.on('close', (code) => {
+      let json = null
+      try { json = JSON.parse(out.trim()) } catch (e) { /* not json */ }
+      resolve({ ok: code === 0, code, json, stdout: out, stderr: err })
+    })
+  })
+}
+
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

@@ -1,0 +1,4 @@
+# BiSub core (Python 3.10+)
+faster-whisper>=1.0
+numpy>=1.24
+# optional (planned): faster-whisper alignment, pyannote, deepfilternet, demucs

@@ -1,0 +1,579 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+declare global {
+  interface Window {
+    bsub: any
+  }
+}
+
+type Seg = { id: string; start: number; end: number; text: string; words?: any[] }
+type Track = { id: string; role: string; language: string; name: string; segments: Seg[] }
+type Project = {
+  version: number
+  media: { path?: string; audioTrack?: number; duration?: number; proxy?: string }
+  tracks: Track[]
+  bindings?: any[]
+  asr?: { engine?: string; model?: string; language?: string; recipe?: string; hotwords?: string[] }
+  overrides?: any[]
+}
+
+const PAD = (n: number, w = 2) => String(n).padStart(w, '0')
+function fmt(ms: number) {
+  ms = Math.max(0, Math.round(ms || 0))
+  const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000), s = Math.floor((ms % 60000) / 1000), ms3 = ms % 1000
+  return `${PAD(h)}:${PAD(m)}:${PAD(s)}.${PAD(ms3, 3)}`
+}
+function fmtShort(ms: number) {
+  return fmt(ms).replace(/^00:/, '')
+}
+function parseTime(v: string): number | null {
+  const s = v.trim().replace(',', '.')
+  let m = /^(\d+):(\d+):(\d+(?:\.\d+)?)$/.exec(s)
+  if (m) return Math.round((+m[1] * 3600 + +m[2] * 60 + +m[3]) * 1000)
+  m = /^(\d+):(\d+(?:\.\d+)?)$/.exec(s)
+  if (m) return Math.round((+m[1] * 60 + +m[2]) * 1000)
+  if (/^\d+(\.\d+)?$/.test(s)) return Math.round(+s * 1000)
+  return null
+}
+function toSRT(segs: Seg[]) {
+  const t = (ms: number) => { ms = Math.max(0, Math.round(ms)); const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000), s = Math.floor((ms % 60000) / 1000), mil = ms % 1000; return `${PAD(h)}:${PAD(m)}:${PAD(s)},${PAD(mil, 3)}` }
+  return segs.map((x, i) => `${i + 1}\n${t(x.start)} --> ${t(x.end)}\n${(x.text || '').replace(/\n/g, ' ')}\n`).join('\n')
+}
+function fmtAss(ms: number) { const h = Math.floor(ms / 3600000), m = Math.floor((ms % 3600000) / 60000), s = Math.floor((ms % 60000) / 1000), cs = Math.floor((ms % 1000) / 10); return `${h}:${PAD(m)}:${PAD(s)}.${PAD(cs)}` }
+function toASS(segs: Seg[], title = 'BiSub') {
+  const hdr = `[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+ScaledBorderAndShadow: yes
+Title: ${title}
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: 中文,FZZhunYuan-M02,68,&H00FFFFFF,&H00020101,&H00020101,&H00000000,0,0,0,0,100,100,0,0,1,3.75,3.75,2,100,100,60,1
+Style: 日文,ＤＦ華康ゴシック体W5,37,&H00FFFFFF,&H00000000,&H00000000,&H00000000,0,0,0,0,100,97,0,0,1,2.5,0,2,30,30,60,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+`
+  return hdr + segs.map((x) => `Dialogue: 0,${fmtAss(x.start)},${fmtAss(x.end)},中文,,0,0,0,,${(x.text || '').replace(/\n/g, '\\N')}`).join('\n') + '\n'
+}
+
+const core = async (...args: string[]) => {
+  const r = await window.bsub.runCore(args)
+  if (!r.ok) throw new Error((r.stderr || r.error || ('core failed: ' + r.code)).slice(-600))
+  return r.json
+}
+
+export default function App() {
+  const [media, setMedia] = useState<{ path: string; duration: number; audioTracks: number; audioTrack: number; isProxy?: boolean } | null>(null)
+  const [project, setProject] = useState<Project | null>(null)
+  const [activeTrack, setActiveTrack] = useState('main')
+  const [selected, setSelected] = useState<string[]>([])
+  const [currentMs, setCurrentMs] = useState(0)
+  const [playing, setPlaying] = useState(false)
+  const [peaks, setPeaks] = useState<{ hz: number; duration: number; peaks: number[] } | null>(null)
+  const [busy, setBusy] = useState('')
+  const [err, setErr] = useState('')
+  const [model, setModel] = useState('large-v3')
+  const [lang, setLang] = useState('ja')
+  const [hotwords, setHotwords] = useState('コルシカ,ウォリック,トワイライツ,ノーマル,タグ付き')
+  const [models, setModels] = useState<any[]>([])
+  const [relisten, setRelisten] = useState<{ results: any[] } | null>(null)
+  const [history, setHistory] = useState<Project[]>([])
+  const [hip, setHip] = useState(-1)
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const playingRef = useRef(false)
+  const curRef = useRef(0)
+  const selAnchor = useRef<string | null>(null)
+  const pathsRef = useRef<any>(null)
+  const modeRef = useRef({ peaks: null as any, project: null as any, activeTrack: 'main' })
+
+  useEffect(() => { playingRef.current = playing }, [playing])
+  useEffect(() => { curRef.current = currentMs }, [currentMs])
+  useEffect(() => { modeRef.current = { peaks, project, activeTrack } }, [peaks, project, activeTrack])
+
+  useEffect(() => {
+    window.bsub.paths().then((p: any) => { pathsRef.current = p })
+    core('models', '--lang', 'ja').then((d) => setModels(d.models || [])).catch(() => {})
+  }, [])
+
+  const mainTrack = useMemo(() => project?.tracks.find((t) => t.role === 'main') || project?.tracks[0], [project])
+  const track = useMemo(() => project?.tracks.find((t) => t.id === activeTrack) || mainTrack, [project, activeTrack, mainTrack])
+  const segs = track?.segments || []
+
+  const mediaUrl = useMemo(() => {
+    if (!media) return null
+    const p = media.path
+    return 'bsub-media://local/?p=' + encodeURIComponent(p)
+  }, [media])
+
+  const activeSeg = useMemo(() => segs.find((s) => currentMs >= s.start && currentMs < s.end), [segs, currentMs])
+
+  const pushHistory = useCallback((p: Project) => {
+    setHistory((h) => { const nh = h.slice(0, hip + 1); nh.push(JSON.parse(JSON.stringify(p))); return nh.slice(-50) })
+    setHip((i) => Math.min(i + 1, 49))
+  }, [hip])
+
+  const mutate = useCallback((fn: (p: Project) => void, snapshot = true) => {
+    setProject((prev) => {
+      if (!prev) return prev
+      const next: Project = JSON.parse(JSON.stringify(prev))
+      fn(next)
+      if (snapshot) pushHistory(next)
+      return next
+    })
+  }, [pushHistory])
+
+  const undo = useCallback(() => {
+    if (hip <= 0) return
+    const i = hip - 1
+    setProject(JSON.parse(JSON.stringify(history[i])))
+    setHip(i)
+  }, [hip, history])
+  const redo = useCallback(() => {
+    if (hip >= history.length - 1) return
+    const i = hip + 1
+    setProject(JSON.parse(JSON.stringify(history[i])))
+    setHip(i)
+  }, [hip, history])
+
+  const openMediaPath = useCallback(async (p: string, keepProject = false) => {
+    setBusy('探测媒体…')
+    setErr('')
+    try {
+      const pr = await core('probe', p)
+      const prj: Project = keepProject && project ? project : {
+        version: 1, media: { path: p, audioTrack: 0, duration: pr.duration },
+        tracks: [{ id: 'main', role: 'main', language: lang, name: '主轨', segments: [] }],
+        bindings: [], asr: { engine: 'faster-whisper', model, language: lang, recipe: 'raw', hotwords: [] }, overrides: [],
+      }
+      prj.media = { ...prj.media, path: p, duration: pr.duration, audioTrack: prj.media?.audioTrack ?? 0 }
+      setProject(prj)
+      setActiveTrack('main')
+      setSelected([])
+      setMedia({ path: p, duration: pr.duration, audioTracks: pr.audio.length, audioTrack: prj.media.audioTrack || 0 })
+      setPeaks(null)
+      setBusy('分析波形…')
+      core('peaks', p, '--track', String(prj.media.audioTrack || 0), '--hz', '20').then((pk) => setPeaks(pk)).catch((e) => setErr(String(e))).finally(() => setBusy(''))
+    } catch (e: any) {
+      setErr(String(e))
+      setBusy('')
+    }
+  }, [project, lang, model])
+
+  const openMedia = useCallback(async () => {
+    const p = await window.bsub.openMedia()
+    if (p) await openMediaPath(p)
+  }, [openMediaPath])
+
+  const importSubtitle = useCallback(async () => {
+    const p = await window.bsub.openSubtitle()
+    if (!p) return
+    setBusy('读取字幕…')
+    try {
+      const res = await core('parse-sub', p)
+      const all: any[] = res.segments || []
+      let mainSegs: any[] = all, extSegs: any[] = []
+      if (res.format === 'ass' && res.styles?.includes('中文') && res.styles?.includes('日文')) {
+        mainSegs = all.filter((e) => e.style === '中文')
+        extSegs = all.filter((e) => e.style === '日文')
+      }
+      const toSegs = (arr: any[], prefix: string) => arr.map((e, i) => ({ id: `${prefix}-${PAD(i + 1, 4)}`, start: e.start, end: e.end, text: e.text }))
+      setProject((prev) => {
+        const base: Project = prev || { version: 1, media: { path: '', duration: 0 }, tracks: [], bindings: [], asr: {}, overrides: [] }
+        const next: Project = JSON.parse(JSON.stringify(base))
+        next.tracks = next.tracks.filter((t) => t.id === 'main' && !t.segments.length)
+        let mt = next.tracks.find((t) => t.id === 'main')
+        if (!mt) { mt = { id: 'main', role: 'main', language: lang, name: '主轨', segments: [] }; next.tracks.unshift(mt) }
+        mt.segments = toSegs(mainSegs, 'm')
+        if (res.format === 'ass' && res.styles?.includes('日文') && extSegs.length) {
+          next.tracks = next.tracks.filter((t) => t.id !== 'ext-1')
+          next.tracks.push({ id: 'ext-1', role: 'secondary', language: 'ja', name: '副轨', segments: toSegs(extSegs, 'e') })
+        }
+        return next
+      })
+    } catch (e: any) { setErr(String(e)) } finally { setBusy('') }
+  }, [lang])
+
+  const saveProject = useCallback(async () => {
+    if (!project) return
+    const p = await window.bsub.saveFile({ title: '保存工程', defaultPath: (media ? media.path.replace(/\.[^.]+$/, '') : 'project') + '.bsub.json', filters: [{ name: 'BiSub 工程', extensions: ['json'] }] })
+    if (!p) return
+    const r = await window.bsub.writeFile(p, JSON.stringify(project, null, 1))
+    if (r.ok) setBusy('已保存：' + p)
+    else setErr(r.error)
+  }, [project, media])
+
+  const openProject = useCallback(async () => {
+    const p = await window.bsub.openProject()
+    if (!p) return
+    try {
+      const r = await window.bsub.readFile(p)
+      if (!r.ok) throw new Error(r.error)
+      const prj = JSON.parse(r.text) as Project
+      setProject(prj)
+      setActiveTrack('main')
+      setSelected([])
+      if (prj.media?.path) {
+        setBusy('探测媒体…')
+        const pr = await core('probe', prj.media.path)
+        setMedia({ path: prj.media.path, duration: pr.duration, audioTracks: pr.audio.length, audioTrack: prj.media.audioTrack || 0 })
+        core('peaks', prj.media.path, '--track', String(prj.media.audioTrack || 0), '--hz', '20').then((pk) => setPeaks(pk)).catch(() => {})
+        setBusy('')
+      }
+    } catch (e: any) { setErr(String(e)) }
+  }, [])
+
+  const doExport = useCallback(async (kind: 'srt' | 'ass') => {
+    if (!project || !track) return
+    const p = await window.bsub.saveFile({ title: '导出 ' + kind.toUpperCase(), defaultPath: (media ? media.path.replace(/\.[^.]+$/, '') : 'subtitle') + (kind === 'srt' ? '.srt' : '.ass'), filters: [{ name: kind.toUpperCase(), extensions: [kind] }] })
+    if (!p) return
+    const text = kind === 'srt' ? toSRT(track.segments) : toASS(track.segments)
+    const r = await window.bsub.writeFile(p, text)
+    if (r.ok) setBusy('已导出：' + p)
+    else setErr(r.error)
+  }, [project, track, media])
+
+  const runASR = useCallback(async () => {
+    if (!media) return
+    setBusy('ASR 转写中（可能需 1-3 分钟）…'); setErr('')
+    try {
+      const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-asr.json'
+      const r = await window.bsub.runCore(['transcribe', media.path, '--track', String(media.audioTrack), '--lang', lang, '--model', model, '--hotwords', hotwords, '--out', tmp])
+      if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
+      const prj: Project = r.json.project
+      setProject(prj)
+      setActiveTrack('main')
+      setSelected([])
+      setHistory([]); setHip(-1)
+      setBusy(`ASR 完成：${prj.tracks[0].segments.length} 条`)
+    } catch (e: any) { setErr(String(e)); setBusy('') }
+  }, [media, lang, model, hotwords])
+
+  const relistenSel = useCallback(async (mode: 'per-cue' | 'range') => {
+    if (!project || !selected.length) return
+    const ids = selected
+    setBusy(mode === 'per-cue' ? '重听所选（逐条）…' : '整段重听…'); setErr('')
+    try {
+      const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-rt.json'
+      await window.bsub.writeFile(tmp, JSON.stringify(project))
+      const r = await window.bsub.runCore(['relisten', tmp, '--ids', ids.join(','), '--mode', mode, '--lang', lang, '--model', model, '--hotwords', hotwords])
+      if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
+      setRelisten({ results: r.json.results || [] })
+    } catch (e: any) { setErr(String(e)) } finally { setBusy('') }
+  }, [project, selected, lang, model, hotwords])
+
+  const applyRelisten = useCallback((res: any, all: boolean) => {
+    mutate((p) => {
+      const t = p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
+      if (!t) return
+      for (const r of relisten?.results || []) {
+        if (!all && r.id !== res.id) continue
+        const s = t.segments.find((x) => x.id === r.id)
+        if (s && r.newText) { s.text = r.newText; if (r.words?.length) s.words = r.words }
+      }
+    })
+    if (all) setRelisten(null)
+  }, [mutate, relisten, activeTrack])
+
+  const seek = useCallback((ms: number) => {
+    const v = videoRef.current
+    if (v) { try { v.currentTime = ms / 1000 } catch (e) { /* ignore */ } }
+    curRef.current = ms
+    setCurrentMs(ms)
+  }, [])
+
+  // --- waveform rendering ---
+  const draw = useCallback(() => {
+    const c = canvasRef.current
+    const mk = modeRef.current
+    if (!c) return
+    const dpr = window.devicePixelRatio || 1
+    const w = c.clientWidth, h = c.clientHeight
+    if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr) }
+    const ctx = c.getContext('2d')!
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+    ctx.fillStyle = '#0e1116'; ctx.fillRect(0, 0, w, h)
+    const pk = mk.peaks
+    const dur = mk.project?.media?.duration || pk?.duration || 0
+    if (!pk || !dur) return
+    const n = pk.peaks.length
+    const mid = h / 2
+    ctx.fillStyle = '#4a7ec7'
+    for (let x = 0; x < w; x++) {
+      const p0 = Math.floor((x / w) * n), p1 = Math.max(p0 + 1, Math.floor(((x + 1) / w) * n))
+      let m = 0
+      for (let i = p0; i < p1 && i < n; i++) { if (pk.peaks[i] > m) m = pk.peaks[i] }
+      const bh = Math.max(1, m * h * 0.46)
+      ctx.fillRect(x, mid - bh, 1, bh * 2)
+    }
+    // cue blocks
+    const t = (mk.project?.tracks || []).find((x: any) => x.id === mk.activeTrack) || mk.project?.tracks?.[0]
+    ctx.fillStyle = 'rgba(242,184,75,0.30)'
+    for (const s of t?.segments || []) {
+      const x0 = (s.start / dur) * w, x1 = Math.max(x0 + 1, (s.end / dur) * w)
+      ctx.fillRect(x0, h - 18, x1 - x0, 16)
+    }
+    // playhead
+    const px = (curRef.current / dur) * w
+    ctx.fillStyle = '#ff5c5c'; ctx.fillRect(px - 1, 0, 2, h)
+  }, [])
+
+  useEffect(() => {
+    draw()
+    const onResize = () => draw()
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [model, draw])
+
+  useEffect(() => { draw() }, [peaks, project, activeTrack, currentMs, draw])
+
+  useEffect(() => {
+    let raf = 0
+    const loop = () => {
+      if (playingRef.current) {
+        const v = videoRef.current
+        if (v) {
+          const ms = Math.round(v.currentTime * 1000)
+          if (Math.abs(ms - curRef.current) > 20) { curRef.current = ms; setCurrentMs(ms) }
+        }
+        draw()
+      }
+      raf = requestAnimationFrame(loop)
+    }
+    raf = requestAnimationFrame(loop)
+    return () => cancelAnimationFrame(raf)
+  }, [draw])
+
+  const onCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const c = canvasRef.current
+    const dur = project?.media?.duration || peaks?.duration || 0
+    if (!c || !dur) return
+    const r = c.getBoundingClientRect()
+    seek(Math.max(0, Math.min(dur, ((e.clientX - r.left) / r.width) * dur)))
+  }
+
+  const togglePlay = useCallback(() => {
+    const v = videoRef.current
+    if (!v) return
+    if (v.paused) { v.play().then(() => setPlaying(true)).catch(() => {}) } else { v.pause(); setPlaying(false) }
+  }, [])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (e.code === 'Space') { e.preventDefault(); togglePlay() }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo() }
+      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo() }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [togglePlay, undo, redo])
+
+  const clickRow = (id: string, e: React.MouseEvent) => {
+    if (e.shiftKey && selAnchor.current) {
+      const a = segs.findIndex((s) => s.id === selAnchor.current), b = segs.findIndex((s) => s.id === id)
+      if (a >= 0 && b >= 0) { const [lo, hi] = a < b ? [a, b] : [b, a]; setSelected(segs.slice(lo, hi + 1).map((s) => s.id)); return }
+    }
+    if (e.ctrlKey || e.metaKey) {
+      selAnchor.current = id
+      setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
+    } else { selAnchor.current = id; setSelected([id]) }
+  }
+
+  const updateSeg = (id: string, patch: Partial<Seg>, snap = true) => {
+    mutate((p) => {
+      const t = p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
+      const s = t?.segments.find((x) => x.id === id)
+      if (s) Object.assign(s, patch)
+    }, snap)
+  }
+
+  const addSeg = () => {
+    if (!project) return
+    const t = activeTrack
+    mutate((p) => {
+      const tr = p.tracks.find((x) => x.id === t) || p.tracks[0]
+      const last = tr.segments[tr.segments.length - 1]
+      const start = last ? last.end : Math.round(curRef.current)
+      const id = `${t === 'main' ? 'm' : 'e'}-${PAD(tr.segments.length + 1, 4)}`
+      tr.segments.push({ id, start, end: start + 2000, text: '' })
+    })
+    setSelected([])
+  }
+
+  const deleteSelected = () => {
+    if (!selected.length) return
+    mutate((p) => {
+      const t = p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
+      t.segments = t.segments.filter((s) => !selected.includes(s.id))
+    })
+    setSelected([])
+  }
+
+  const currentTrack = track
+  const hasTracks = (project?.tracks?.length || 0) > 1
+
+  return (
+    <div className="app">
+      <div className="topbar">
+        <div className="brand">Bi<span>Sub</span> 双语字幕工作台</div>
+        <button onClick={openMedia}>打开媒体</button>
+        <button onClick={importSubtitle} disabled={!project}>导入字幕</button>
+        <button onClick={openProject}>打开工程</button>
+        <button onClick={saveProject} disabled={!project}>保存工程</button>
+        <button onClick={() => doExport('srt')} disabled={!track || !segs.length}>导出 SRT</button>
+        <button onClick={() => doExport('ass')} disabled={!track || !segs.length}>导出 ASS</button>
+        <span className="spacer" />
+        <select value={lang} onChange={(e) => setLang(e.target.value)} title="识别语言">
+          {['ja', 'zh', 'en', 'ko'].map((l) => <option key={l} value={l}>{l}</option>)}
+        </select>
+        <select value={model} onChange={(e) => setModel(e.target.value)} title="ASR 模型">
+          {[...new Set(['large-v3', 'kotoba-tech/kotoba-whisper-v2.0-faster', 'flyfront/anime-whisper-faster', 'mobiuslabsgmbh/faster-whisper-large-v3-turbo', ...models.map((m) => m.model)])].map((m: any) => <option key={m} value={m}>{m}</option>)}
+        </select>
+        <button className="primary" onClick={runASR} disabled={!media || !!busy} title="对整段媒体跑 ASR，覆盖主轨">ASR 转写整集</button>
+        <button className="primary" onClick={() => relistenSel('per-cue')} disabled={!project || !selected.length || !!busy}>重听所选</button>
+        <button onClick={() => relistenSel('range')} disabled={!project || !selected.length || !!busy} title="连续选区合成一段音频识别，按词级时间重新分配">整段重听</button>
+      </div>
+
+      {(busy || err) && (
+        <div className="topbar" style={{ borderBottom: '1px solid var(--line)' }}>
+          {busy && <span className="status" style={{ maxWidth: '100%' }}>⏳ {busy}</span>}
+          {err && <span className="status" style={{ color: '#e07a7a', maxWidth: '100%' }} title={err}>⚠ {err}</span>}
+        </div>
+      )}
+
+      <div className="main">
+        <div className="left">
+          <div className="player">
+            {media ? (
+              <video ref={videoRef} src={mediaUrl || undefined} controls={false} onTimeUpdate={(e) => { const ms = Math.round((e.target as HTMLVideoElement).currentTime * 1000); curRef.current = ms; if (!playingRef.current) setCurrentMs(ms) }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} style={{ width: '100%', maxHeight: '100%' }} />
+            ) : (
+              <div className="placeholder">
+                <div>还没有打开媒体</div>
+                <div>点左上角「打开媒体」选择视频或音轨</div>
+                <div style={{ fontSize: 12 }}>（m2ts / mkv 需要播放代理，后续版本支持）</div>
+              </div>
+            )}
+          </div>
+          <div className="mediabar">
+            <button onClick={togglePlay} disabled={!media}>{playing ? '⏸ 暂停' : '▶ 播放'}</button>
+            <span className="clock">{fmt(currentMs)}</span>
+            <button onClick={() => seek(Math.max(0, currentMs - 3000))}>-3s</button>
+            <button onClick={() => seek(Math.min(media?.duration || 0, currentMs + 3000))}>+3s</button>
+            <span style={{ color: 'var(--dim)', fontSize: 11 }}>{media ? media.path.split('\\').pop() : ''}</span>
+          </div>
+        </div>
+
+        <div className="right">
+          <div className="trackbar">
+            {hasTracks ? (
+              <select value={activeTrack} onChange={(e) => { setActiveTrack(e.target.value); setSelected([]) }}>
+                {project?.tracks.map((t) => <option key={t.id} value={t.id}>{t.name || t.role}（{t.language}，{t.segments.length} 条）</option>)}
+              </select>
+            ) : <span style={{ color: 'var(--dim)' }}>主轨</span>}
+            <span className="count">{segs.length} 条 · 已选 {selected.length}</span>
+            <span className="spacer" />
+            <button onClick={addSeg} disabled={!project}>＋ 新增一行</button>
+            <button onClick={deleteSelected} disabled={!selected.length}>删除所选</button>
+            <button onClick={undo} disabled={hip <= 0}>撤销</button>
+            <button onClick={redo} disabled={hip >= history.length - 1}>重做</button>
+          </div>
+
+          <div className="list">
+            {!project ? (
+              <div className="empty">打开媒体后，可导入字幕（SRT / ASS）或用「ASR 转写整集」生成字幕。</div>
+            ) : segs.length === 0 ? (
+              <div className="empty">还没有字幕。导入 SRT/ASS，或点「ASR 转写整集」。</div>
+            ) : (
+              <table className="cues">
+                <thead>
+                  <tr>
+                    <th style={{ width: 46 }}>#</th>
+                    <th style={{ width: 112 }}>开始</th>
+                    <th style={{ width: 112 }}>结束</th>
+                    <th>文本</th>
+                    <th style={{ width: 34 }} />
+                  </tr>
+                </thead>
+                <tbody>
+                  {segs.map((s, i) => (
+                    <CueRow key={s.id} s={s} i={i} selected={selected.includes(s.id)} isCur={activeSeg?.id === s.id}
+                      onClick={(e) => { clickRow(s.id, e); seek(s.start) }}
+                      onChangeText={(v) => updateSeg(s.id, { text: v })}
+                      onChangeStart={(v) => { const ms = parseTime(v); if (ms !== null) updateSeg(s.id, { start: Math.min(ms, s.end - 1) }) }}
+                      onChangeEnd={(v) => { const ms = parseTime(v); if (ms !== null) updateSeg(s.id, { end: Math.max(ms, s.start + 1) }) }}
+                      onSeek={() => { seek(s.start); const v = videoRef.current; if (v) v.play().then(() => setPlaying(true)).catch(() => {}) }}
+                    />
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {relisten && (
+            <div className="relisten">
+              <h3>重听结果（{relisten.results.length}）</h3>
+              {relisten.results.map((r) => {
+                const old = segs.find((s) => s.id === r.id)?.text || ''
+                return (
+                  <div className="rrow" key={r.id}>
+                    <span className="tag">{r.id} · {fmt(segs.find((s) => s.id === r.id)?.start || 0)}</span>
+                    <span className="old">{old}</span>
+                    <span className="new">{r.newText || '（无）'}</span>
+                    <span className="conf">{r.confidence}</span>
+                    <button onClick={() => applyRelisten(r, false)} disabled={!r.newText}>采用</button>
+                  </div>
+                )
+              })}
+              <div style={{ marginTop: 6, display: 'flex', gap: 8 }}>
+                <button className="primary" onClick={() => applyRelisten(null, true)}>全部采用</button>
+                <button onClick={() => setRelisten(null)}>关闭</button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="wavewrap">
+        <div className="wavehint">
+          <span>波形（点击跳转）</span>
+          <span>时长 {fmt(project?.media?.duration || 0)}</span>
+          <span>空格 播放/暂停 · Ctrl+Z 撤销 · 点击行 = 选中并跳转 · Ctrl/Shift 多选</span>
+        </div>
+        <canvas ref={canvasRef} className="wave" onClick={onCanvasClick} />
+      </div>
+    </div>
+  )
+}
+
+const CueRow = React.memo(function CueRow(props: {
+  s: Seg; i: number; selected: boolean; isCur: boolean
+  onClick: (e: React.MouseEvent) => void
+  onChangeText: (v: string) => void
+  onChangeStart: (v: string) => void
+  onChangeEnd: (v: string) => void
+  onSeek: () => void
+}) {
+  const { s, i, selected, isCur } = props
+  const [text, setText] = useState(s.text)
+  const [st, setSt] = useState(fmtShort(s.start))
+  const [en, setEn] = useState(fmtShort(s.end))
+  useEffect(() => { setText(s.text) }, [s.text])
+  useEffect(() => { setSt(fmtShort(s.start)) }, [s.start])
+  useEffect(() => { setEn(fmtShort(s.end)) }, [s.end])
+  return (
+    <tr className={(selected ? 'sel ' : '') + (isCur ? 'cur' : '')} onClick={props.onClick}>
+      <td className="idx">{i + 1}</td>
+      <td><input className="tin" value={st} onChange={(e) => setSt(e.target.value)} onBlur={() => props.onChangeStart(st)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} /></td>
+      <td><input className="tin" value={en} onChange={(e) => setEn(e.target.value)} onBlur={() => props.onChangeEnd(en)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} /></td>
+      <td>
+        <input className="ttext" value={text} onChange={(e) => { setText(e.target.value); props.onChangeText(e.target.value) }} />
+      </td>
+      <td><button style={{ padding: '2px 6px' }} onClick={(e) => { e.stopPropagation(); props.onSeek() }} title="从本句开始播放">▶</button></td>
+    </tr>
+  )
+})
