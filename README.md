@@ -62,8 +62,14 @@ I:\BiSub\
 - [x] align 时把「发音标注」重新挂到最近的主轨句（时间=主轨时间，x 按词重算）——界面导入副字幕+对齐路径修复
 - [x] 双行波形条：主轨 lane（上）+ 副轨 lane（下，绿色），当前轨亮色/选中句高亮
 - [x] 预处理新 recipe `center`（5.1 中置声道 → pan=mono|c0=c2），界面下拉多一项「中置声道 (5.1)」
-- [ ] 预处理进阶：Demucs 人声分离（未装依赖）、A/B 对比面板、按语言推荐模型
-- [ ] M6 打包
+- [x] 按语言推荐：切换语言后 models 返回 `recommend`，模型下拉标注 `★推荐`
+- [x] A/B 对比：`bsub compare <proj> --ids ... --recipes raw,loudnorm --track-id ext-1` → 两种预处理各识别一遍并排比较；
+      界面「A/B对比」按钮（当前 recipe vs raw）。实测 e-0003/e-0004：raw 与 loudnorm 一致
+- [x] Demucs 人声分离：已装 demucs 4.1.0 + torch 2.16(CPU)；`media.vocals_window(media, track, start_ms, end_ms)`
+      → 截窗→demucs --two-stems vocals→16k mono（按窗口缓存）→ `relisten --recipe vocals` 用。
+      实测 4.2s 窗口 29s（含模型下载）、e-0003 重听 21s → 「ちったまともに稼げよ」。
+      注意：`vocals` 只支持重听窗口；整集转写用 raw/denoise/center 等。
+- [ ] M6 打包（按用户要求暂缓）
 - [ ] M5+ 人声分离（Demucs）/中置声道、A/B 面板、本机校准
 - [ ] M6 打包：electron-builder 出安装包；Python/FFmpeg/模型按需
 

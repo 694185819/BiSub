@@ -127,6 +127,40 @@ def proxy(media, audio_track=0, video_track=0):
     return out
 
 
+def vocals_window(media, audio_track=0, start_ms=0, end_ms=None, sr=16000, model="htdemucs"):
+    """Demucs vocal separation for one audio window -> 16k mono wav (cached by window).
+
+    Used by relisten(recipe='vocals'): the dialogue track is first separated from music/SFX.
+    Requires the `demucs` package (torch); the first call also downloads the model.
+    """
+    import sys
+    key = cache_key(media, audio_track)
+    if end_ms is None:
+        end_ms = probe(media)["duration"]
+    start_ms = max(0, int(start_ms))
+    end_ms = int(end_ms)
+    out = os.path.join(cache_dir(), "voc_%s_%d_%d_%dk.wav" % (key[:10], start_ms, end_ms, sr // 1000))
+    if os.path.exists(out) and os.path.getsize(out) > 1000:
+        return out
+    tmpdir = os.path.join(cache_dir(), "voc_%s_%d_%d" % (key[:10], start_ms, end_ms))
+    os.makedirs(tmpdir, exist_ok=True)
+    src = os.path.join(tmpdir, "in.wav")
+    _run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y",
+          "-ss", "%.3f" % (start_ms / 1000.0), "-t", "%.3f" % ((end_ms - start_ms) / 1000.0),
+          "-i", media, "-map", "0:a:%d" % audio_track, "-ac", "2", "-ar", "44100",
+          "-c:a", "pcm_s16le", src])
+    p = subprocess.run([sys.executable, "-m", "demucs", "--two-stems=vocals", "-n", model,
+                        "-o", tmpdir, src], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        raise RuntimeError("demucs failed: " + p.stderr.decode("utf-8", "replace")[-800:])
+    voc = os.path.join(tmpdir, model, "in", "vocals.wav")
+    if not os.path.exists(voc):
+        raise RuntimeError("demucs produced no vocals.wav")
+    _run([ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-i", voc,
+          "-ac", "1", "-ar", str(sr), "-c:a", "pcm_s16le", out])
+    return out
+
+
 def peaks(media, audio_track=0, hz=20):
     """Compute waveform peaks at `hz` buckets per second: list of floats in [0,1]."""
     wav = ensure_wav(media, audio_track)

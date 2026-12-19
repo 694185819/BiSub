@@ -69,6 +69,8 @@ def transcribe(pcm, sr, model_obj, language="ja", beam_size=5, vad=True,
 
 def transcribe_media(media, audio_track=0, model=DEFAULT_MODEL, language="ja",
                      hotwords=None, with_words=True, recipe="raw"):
+    if (recipe or "raw") == "vocals":
+        raise ValueError("recipe 'vocals' (Demucs) 目前只用于选区重听 relisten；整集转写请用 raw / denoise 等。")
     wav = ensure_wav(media, audio_track, recipe=recipe)
     pcm, sr = read_wav(wav)
     m = load_model(model)
@@ -102,19 +104,36 @@ def relisten(project, ids, mode="per-cue", model=DEFAULT_MODEL, language=None,
         raise ValueError("track not found: %s" % track_id)
     media = project["media"]["path"]
     track_no = project["media"].get("audioTrack", 0)
-    wav = ensure_wav(media, track_no, recipe=recipe)
-    pcm, sr = read_wav(wav)
     lang = language or t.get("language") or project.get("asr", {}).get("language") or "ja"
     m = load_model(model)
     segs = {s["id"]: s for s in t.get("segments", [])}
     sel = [segs[i] for i in ids if i in segs]
     sel.sort(key=lambda s: s["start"])
+    if not sel:
+        return []
+    is_vocals = (recipe or "raw") == "vocals"
+    if not is_vocals:
+        wav = ensure_wav(media, track_no, recipe=recipe)
+        pcm_all, sr_all = read_wav(wav)
+
+    def run_window(a, b):
+        """Transcribe an absolute window [a,b) -> segments with absolute times."""
+        if is_vocals:
+            from .media import vocals_window
+            wp = vocals_window(media, track_no, int(a), int(b))
+            pp, ss = read_wav(wp)
+            return transcribe(pp, ss, m, language=lang, hotwords=hotwords,
+                              start_ms=None, end_ms=None, offset_ms=int(a))
+        return transcribe(pcm_all, sr_all, m, language=lang, hotwords=hotwords,
+                          start_ms=a, end_ms=b, offset_ms=a)
+
     results = []
     if mode == "range":
         a = max(0, sel[0]["start"] - padding_ms)
-        b = min(len(pcm) * 1000 // sr, sel[-1]["end"] + padding_ms)
-        out = transcribe(pcm, sr, m, language=lang, hotwords=hotwords,
-                         start_ms=a, end_ms=b, offset_ms=a)
+        b = sel[-1]["end"] + padding_ms
+        if not is_vocals:
+            b = min(len(pcm_all) * 1000 // sr_all, b)
+        out = run_window(a, b)
         words = [w for s in out for w in s.get("words", [])]
         for s in sel:
             ws = [w for w in words if s["start"] <= (w["s"] + w["e"]) / 2 < s["end"]]
@@ -128,8 +147,7 @@ def relisten(project, ids, mode="per-cue", model=DEFAULT_MODEL, language=None,
         for s in sel:
             a = max(0, s["start"] - padding_ms)
             b = s["end"] + padding_ms
-            out = transcribe(pcm, sr, m, language=lang, hotwords=hotwords,
-                             start_ms=a, end_ms=b, offset_ms=a)
+            out = run_window(a, b)
             text = " ".join(x["text"] for x in out).strip()
             words = [w for x in out for w in x.get("words", [])]
             results.append({

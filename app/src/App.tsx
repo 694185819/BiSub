@@ -85,9 +85,11 @@ export default function App() {
   const [view, setView] = useState<{ s: number; e: number } | null>(null)
   const [hotwords, setHotwords] = useState('コルシカ,ウォリック,トワイライツ,ノーマル,タグ付き')
   const [models, setModels] = useState<any[]>([])
+  const [recModels, setRecModels] = useState<string[]>([])
   const [relisten, setRelisten] = useState<{ results: any[] } | null>(null)
   const [qaRes, setQaRes] = useState<any | null>(null)
   const [patchInfo, setPatchInfo] = useState<any | null>(null)
+  const [abRes, setAbRes] = useState<any | null>(null)
   const [history, setHistory] = useState<Project[]>([])
   const [hip, setHip] = useState(-1)
   const [proxy, setProxy] = useState<string | null>(null)
@@ -118,9 +120,15 @@ export default function App() {
 
   useEffect(() => {
     window.bsub.paths().then((p: any) => { pathsRef.current = p })
-    core('models', '--lang', 'ja').then((d) => setModels(d.models || [])).catch(() => {})
     ;(window as any).__bsub = { state: () => ({ project: projectRef.current, selected: selectedRef.current, view: viewRef.current }) }
   }, [])
+
+  useEffect(() => {
+    core('models', '--lang', lang).then((d) => {
+      setModels(d.models || [])
+      setRecModels((d.recommend || []).map((m: any) => m.model).filter(Boolean))
+    }).catch(() => {})
+  }, [lang])
 
   const mainTrack = useMemo(() => project?.tracks.find((t) => t.role === 'main') || project?.tracks[0], [project])
   const track = useMemo(() => project?.tracks.find((t) => t.id === activeTrack) || mainTrack, [project, activeTrack, mainTrack])
@@ -427,6 +435,23 @@ export default function App() {
       setBusy('检查完成：结构 ' + ((r.json.structural || []).length) + ' 条' + (r.json.asr ? ' · 识别 ' + r.json.asr.length + ' 条' : ''))
     } catch (e: any) { setErr(String(e)); setBusy('') }
   }, [activeTrack, model, lang, recipe])
+
+  const runCompare = useCallback(async () => {
+    const pr = projectRef.current
+    if (!pr) return
+    const ids = selectedRef.current
+    if (!ids.length) { setBusy('先选中要比较的行'); return }
+    setBusy('A/B 识别对比中…'); setErr('')
+    try {
+      const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-ab.json'
+      await window.bsub.writeFile(tmp, JSON.stringify(pr))
+      const recipes = recipe === 'raw' ? 'raw,loudnorm' : `raw,${recipe}`
+      const r = await window.bsub.runCore(['compare', tmp, '--ids', ids.join(','), '--recipes', recipes, '--track-id', activeTrack, '--model', model, '--lang', lang, '--hotwords', hotwords])
+      if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
+      setAbRes(r.json)
+      setBusy('A/B 对比完成')
+    } catch (e: any) { setErr(String(e)); setBusy('') }
+  }, [recipe, model, lang, hotwords, activeTrack])
 
   const applyHeard = useCallback((f: any) => {
     mutate((p) => {
@@ -946,7 +971,7 @@ export default function App() {
           {['ja', 'zh', 'en', 'ko'].map((l) => <option key={l} value={l}>{l}</option>)}
         </select>
         <select value={model} onChange={(e) => setModel(e.target.value)} title="ASR 模型">
-          {[...new Set(['large-v3', 'kotoba-tech/kotoba-whisper-v2.0-faster', 'flyfront/anime-whisper-faster', 'mobiuslabsgmbh/faster-whisper-large-v3-turbo', ...models.map((m) => m.model)])].map((m: any) => <option key={m} value={m}>{m}</option>)}
+          {[...new Set(['large-v3', 'kotoba-tech/kotoba-whisper-v2.0-faster', 'flyfront/anime-whisper-faster', 'mobiuslabsgmbh/faster-whisper-large-v3-turbo', ...models.map((m) => m.model)])].map((m: any) => <option key={m} value={m}>{m}{recModels.includes(m) ? '  ★推荐' : ''}</option>)}
         </select>
         <select value={recipe} onChange={(e) => setRecipe(e.target.value)} title="音频预处理（识别用音轨；改动后会自动重新解码并缓存）">
           <option value="raw">原始音轨</option>
@@ -954,6 +979,7 @@ export default function App() {
           <option value="denoise">降噪</option>
           <option value="loudnorm+denoise">响度+降噪</option>
           <option value="center">中置声道 (5.1)</option>
+          <option value="vocals">人声分离 Demucs（重听窗口）</option>
         </select>
         <button className="primary" onClick={runASR} disabled={!media || !!busy} title="对整段媒体跑 ASR，覆盖主轨">ASR 转写整集</button>
         <button className="primary" onClick={() => relistenSel('per-cue')} disabled={!project || !selected.length || !!busy}>重听所选</button>
@@ -1021,6 +1047,7 @@ export default function App() {
             <button onClick={() => setBilingualView((v) => !v)} disabled={!extTrack} title="主轨/副轨并排编辑">{bilingualView ? '单轨视图' : '双语双列'}</button>
             <button onClick={() => runQa(false)} disabled={!project} title="结构检查：空文本 / 重叠 / 重复文字 / 时长<=0">检查</button>
             <button onClick={() => runQa(true)} disabled={!project || !selected.length} title="对选中的行做 ASR 校对（未识别 / 与识别不符）">校对(识别)</button>
+            <button onClick={runCompare} disabled={!project || !selected.length || !!busy} title="对所选行用两种预处理各识别一遍，并排比较">A/B对比</button>
           </div>
 
           <div className="list">
@@ -1119,6 +1146,20 @@ export default function App() {
                   <span className="tag">{fmt(c.start)}</span>
                   <span className="old">{c.old}</span>
                   <span className="new">{c.new}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {abRes && (
+            <div className="relisten">
+              <h3>A/B 识别对比（{abRes.recipes.join(' vs ')}）
+                <button style={{ marginLeft: 10 }} onClick={() => setAbRes(null)}>关闭</button>
+              </h3>
+              {(abRes.rows || []).map((row: any) => (
+                <div className="rrow" key={row.id}>
+                  <span className="tag">{row.id}</span>
+                  {abRes.recipes.map((rc: string) => <span className="new" key={rc}>{rc}: {row.texts[rc] || '（无）'}</span>)}
                 </div>
               ))}
             </div>

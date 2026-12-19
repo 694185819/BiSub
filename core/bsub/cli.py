@@ -118,6 +118,24 @@ def cmd_qa(a):
     out(result)
 
 
+def cmd_compare(a):
+    """A/B: re-recognize the same cues under several preprocessing recipes."""
+    from .asr import relisten
+    proj = projmod.load(a.project)
+    ids = [x.strip() for x in a.ids.split(",") if x.strip()]
+    recipes = [x.strip() for x in a.recipes.split(",") if x.strip()]
+    outmap = {}
+    for r in recipes:
+        res = relisten(proj, ids, mode=a.mode, model=a.model, language=(a.lang or None),
+                       hotwords=(a.hotwords.split(",") if a.hotwords else None),
+                       track_id=a.track_id or "main", recipe=r)
+        outmap[r] = {x["id"]: x for x in res}
+    rows = [{"id": i,
+             "texts": {r: (outmap[r].get(i) or {}).get("newText", "") for r in recipes}}
+            for i in ids]
+    out({"recipes": recipes, "rows": rows})
+
+
 def cmd_patch(a):
     from .patch import apply as patch_apply
     proj = projmod.load(a.project)
@@ -288,6 +306,10 @@ def main(argv=None):
     sp.add_argument("--model", default="large-v3"); sp.add_argument("--lang", default="")
     sp.add_argument("--sim", type=float, default=0.6); sp.add_argument("--recipe", default="raw")
     sp.set_defaults(fn=cmd_qa)
+    sp = sub.add_parser("compare"); sp.add_argument("project"); sp.add_argument("--ids", required=True)
+    sp.add_argument("--recipes", default="raw,loudnorm"); sp.add_argument("--mode", default="per-cue", choices=["per-cue", "range"])
+    sp.add_argument("--model", default="large-v3"); sp.add_argument("--lang", default=""); sp.add_argument("--hotwords", default="")
+    sp.add_argument("--track-id", default="main"); sp.set_defaults(fn=cmd_compare)
     sp = sub.add_parser("patch"); sp.add_argument("target"); sp.add_argument("--project", required=True)
     sp.add_argument("--track", default="main"); sp.add_argument("--style", default="")
     sp.add_argument("--write", action="store_true"); sp.add_argument("--backup-dir", default="")
