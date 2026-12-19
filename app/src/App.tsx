@@ -93,6 +93,7 @@ export default function App() {
   const [patchInfo, setPatchInfo] = useState<any | null>(null)
   const [abRes, setAbRes] = useState<any | null>(null)
   const [autoSaved, setAutoSaved] = useState(false)
+  const [projectPath, setProjectPath] = useState<string | null>(null)
   const [appVer, setAppVer] = useState('')
   const [upd, setUpd] = useState<any>(null)
   const [updPhase, setUpdPhase] = useState<'idle' | 'downloading' | 'ready' | 'error'>('idle')
@@ -149,6 +150,10 @@ export default function App() {
       setRecModels((d.recommend || []).map((m: any) => m.model).filter(Boolean))
     }).catch(() => {})
   }, [lang])
+
+  useEffect(() => {
+    try { document.title = 'BiSub 双语字幕工作台 v' + (appVer || '') + (projectPath ? ' — ' + projectPath.split(/[\\/]/).pop() : '') } catch (e) { /* ignore */ }
+  }, [appVer, projectPath])
 
   // autosave (debounced): recoverable after a crash; see restoreAutosave()
   const autoTimer = useRef<any>(null)
@@ -337,6 +342,8 @@ export default function App() {
         return next
       })
       if (needAlign) setTimeout(() => { void runAlign() }, 200)
+      setRelisten(null); setQaRes(null); setPatchInfo(null); setAbRes(null)
+      setTimeout(() => { if (projectRef.current) { setHistory([JSON.parse(JSON.stringify(projectRef.current))]); setHip(0) } }, 60)
     } catch (e: any) { setErr(String(e)) } finally { setBusy('') }
   }, [lang, runAlign])
 
@@ -350,14 +357,17 @@ export default function App() {
     if (p) await importSubtitlePath(p, 'secondary')
   }, [importSubtitlePath])
 
-  const saveProject = useCallback(async () => {
+  const saveProject = useCallback(async (opts?: { as?: boolean }) => {
     if (!project) return
-    const p = await window.bsub.saveFile({ title: '保存工程', defaultPath: (media ? media.path.replace(/\.[^.]+$/, '') : 'project') + '.bsub.json', filters: [{ name: 'BiSub 工程', extensions: ['json'] }] })
-    if (!p) return
+    let p = opts?.as ? '' : (projectPath || '')
+    if (!p) {
+      p = (await window.bsub.saveFile({ title: opts?.as ? '工程另存为' : '保存工程', defaultPath: (media ? media.path.replace(/\.[^.]+$/, '') : 'project') + '.bsub.json', filters: [{ name: 'BiSub 工程', extensions: ['json'] }] })) || ''
+      if (!p) return
+    }
     const r = await window.bsub.writeFile(p, JSON.stringify(project, null, 1))
-    if (r.ok) setBusy('已保存：' + p)
+    if (r.ok) { setProjectPath(p); setBusy('已保存：' + p) }
     else setErr(r.error)
-  }, [project, media])
+  }, [project, media, projectPath])
 
   const openProjectPath = useCallback(async (p: string) => {
     if (!p) return
@@ -368,6 +378,9 @@ export default function App() {
       setProject(prj)
       setActiveTrack('main')
       setSelected([])
+      setProjectPath(p)
+      setHistory([JSON.parse(JSON.stringify(prj))]); setHip(0)
+      setRelisten(null); setQaRes(null); setPatchInfo(null); setAbRes(null); setSpecData(null)
       const firstSeg = (prj.tracks?.find((t: any) => t.role === 'main') || prj.tracks?.[0])?.segments?.[0]
       setView(firstSeg && prj.media?.duration ? cueView(firstSeg, prj.media.duration) : null)
       if (prj.media?.path) {
@@ -388,6 +401,7 @@ export default function App() {
       const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-restore.json'
       await window.bsub.writeFile(tmp, r.text)
       await openProjectPath(tmp)
+      setProjectPath(null)
       setBusy('已恢复自动保存的工程')
     } catch (e: any) { setErr(String(e)) }
   }, [openProjectPath])
@@ -1022,6 +1036,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void saveProject({ as: e.shiftKey }); return }
       const el = e.target as HTMLElement
       const tag = el?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
@@ -1075,7 +1090,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [togglePlay, undo, redo, splitAtPlayhead, mergeSelected, deleteSelected, zoomBy, focusCue, togglePending])
+  }, [togglePlay, undo, redo, splitAtPlayhead, mergeSelected, deleteSelected, zoomBy, focusCue, togglePending, saveProject])
 
   useEffect(() => {
     const onFocusIn = (ev: FocusEvent) => {
@@ -1170,7 +1185,7 @@ export default function App() {
         <button onClick={runAlign} disabled={!project || !(project.tracks?.some((t) => t.role === 'secondary' && t.segments?.length))} title="把副轨按主轨时间轴对齐、切分（GANGSTA 规则）">双语对齐</button>
         <button onClick={openProject}>打开工程</button>
         {autoSaved && <button onClick={restoreAutosave} title="恢复上一次自动保存的工程（每 2.5 秒静默存一次）">恢复自动保存</button>}
-        <button onClick={saveProject} disabled={!project}>保存工程</button>
+        <button onClick={() => saveProject()} disabled={!project} title="保存工程（Ctrl+S）；Ctrl+Shift+S 另存为">保存工程</button>
         <button onClick={() => doExport('srt')} disabled={!track || !segs.length}>导出 SRT</button>
         <button onClick={() => doExport('ass')} disabled={!track || !segs.length}>导出 ASS</button>
         <button onClick={() => runPatch(false)} disabled={!project || !track?.source} title="把当前轨的文本按行回写到导入时的 ASS（先预览，确认后自动备份）">回写原ASS</button>
@@ -1432,7 +1447,7 @@ export default function App() {
           <button onClick={() => { const sg = segs.find((s) => selected.includes(s.id)) || activeSeg; if (sg) { focusCue(sg); seek(sg.start) } }} title="把视窗缩到所选句">定位所选</button>
           <button onClick={() => setSpecMode((v) => !v)} title="切换 波形 / 频谱（辅音、气声看频谱更清楚）">{specMode ? '波形视图' : '频谱视图'}</button>
           <span>空格 播放所选（到所选结尾自动停）· B 拆分 · C 合并 · Del 删除 · Ctrl+Z/Y 撤销 · Ctrl/Shift 多选</span>
-          <span>↑↓ 换句 · Alt+←→ 微调 start 10ms（+Shift 改 end）· Shift+滚轮 平移</span>
+          <span>↑↓ 换句 · Alt+←→ 微调 start 10ms（+Shift 改 end）· Shift+滚轮 平移 · Ctrl+S 保存 · Ctrl+Shift+S 另存</span>
         </div>
         <canvas ref={canvasRef} className="wave" onMouseDown={onCanvasDown} onContextMenu={(e) => e.preventDefault()} />
       </div>
