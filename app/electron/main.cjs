@@ -137,6 +137,8 @@ function createWindow() {
           wc.sendInputEvent({ type: 'keyUp', keyCode: 'Space' })
           await sleep(800)
           await read('after-space')
+          await sleep(2800)
+          await read('after-space-auto-stop')
         } catch (e) { console.log('[selftest] ERR ' + (e && e.stack || e)) }
         app.quit()
       }, parseInt(argValue('--selftest-delay') || '6500', 10))

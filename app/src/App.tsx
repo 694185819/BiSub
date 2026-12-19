@@ -100,6 +100,7 @@ export default function App() {
   const activeTrackRef = useRef('main')
   const seekRef = useRef<(ms: number) => void>(() => {})
   const pendingSeekRef = useRef<number | null>(null)
+  const stopAtRef = useRef<number | null>(null)
   const viewRef = useRef<{ s: number; e: number } | null>(null)
   const selectedRef = useRef<string[]>([])
 
@@ -474,6 +475,7 @@ export default function App() {
   }, [])
   const seek = useCallback((ms: number) => {
     pendingSeekRef.current = null
+    stopAtRef.current = null
     applySeek(ms)
   }, [applySeek])
   useEffect(() => { seekRef.current = applySeek }, [applySeek])
@@ -602,6 +604,15 @@ export default function App() {
             const sp = vv.e - vv.s
             setView(normView(ms - sp * 0.08, ms + sp * 0.92, dur))
           }
+          // stop at the end of the selected cue(s) when playing a selection
+          const stop = stopAtRef.current
+          if (stop != null && ms >= stop - 5) {
+            try { v.pause(); v.currentTime = stop / 1000 } catch (e) { /* ignore */ }
+            stopAtRef.current = null
+            curRef.current = stop
+            setCurrentMs(stop)
+            setPlaying(false)
+          }
         }
         draw()
       }
@@ -689,7 +700,29 @@ export default function App() {
   const togglePlay = useCallback(() => {
     const v = videoRef.current
     if (!v) return
-    if (v.paused) { v.play().then(() => setPlaying(true)).catch(() => {}) } else { v.pause(); setPlaying(false) }
+    if (v.paused) {
+      // Aegisub-like: when cues are selected, play only that range and stop at its end
+      let stop: number | null = null
+      const sel = selectedRef.current
+      const pr = projectRef.current
+      const tr = pr?.tracks.find((t) => t.id === activeTrackRef.current) || pr?.tracks[0]
+      if (tr && sel.length) {
+        const picked = tr.segments.filter((s) => sel.includes(s.id))
+        if (picked.length) {
+          const a = Math.min(...picked.map((s) => s.start))
+          const b = Math.max(...picked.map((s) => s.end))
+          stop = b
+          // outside the selected range -> jump to its start first
+          if (curRef.current < a - 5 || curRef.current >= b - 5) {
+            curRef.current = a
+            try { v.currentTime = a / 1000 } catch (e) { /* ignore */ }
+            setCurrentMs(a)
+          }
+        }
+      }
+      stopAtRef.current = stop
+      v.play().then(() => setPlaying(true)).catch(() => {})
+    } else { v.pause(); setPlaying(false); stopAtRef.current = null }
   }, [])
 
   useEffect(() => {
@@ -969,7 +1002,7 @@ export default function App() {
           <button onClick={() => zoomBy(2)} title="缩小">缩小 −</button>
           <button onClick={() => setView(null)} title="显示整段音频">全览</button>
           <button onClick={() => { const sg = segs.find((s) => selected.includes(s.id)) || activeSeg; if (sg) { focusCue(sg); seek(sg.start) } }} title="把视窗缩到所选句">定位所选</button>
-          <span>空格 播放/暂停 · B 拆分 · C 合并 · Del 删除 · Ctrl+Z/Y 撤销 · Ctrl/Shift 多选</span>
+          <span>空格 播放所选（到所选结尾自动停）· B 拆分 · C 合并 · Del 删除 · Ctrl+Z/Y 撤销 · Ctrl/Shift 多选</span>
         </div>
         <canvas ref={canvasRef} className="wave" onMouseDown={onCanvasDown} onContextMenu={(e) => e.preventDefault()} />
       </div>
