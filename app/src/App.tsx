@@ -1092,27 +1092,39 @@ export default function App() {
     })
   }, [])
 
-  const onCanvasDblClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  // 轨道内文字框命中测试（上=主轨 中文，下=副轨 日文；与 draw() 画的位置一致）
+  const hitTextBoxAt = (clientX: number, clientY: number) => {
     const c = canvasRef.current
     const pr = projectRef.current
-    if (!c || !pr) return
-    if (!txtOverlay) return
-    const dur = pr.media?.duration || 0
-    const v = viewRef.current || { s: 0, e: dur }
+    if (!c || !pr || !txtOverlay) return null
     const r = c.getBoundingClientRect()
-    const x = e.clientX - r.left
-    const y = e.clientY - r.top
+    const x = clientX - r.left, y = clientY - r.top
     const h = c.clientHeight
     const inTop = y >= 16 && y <= 42
     const inBottom = y >= h - 54 && y <= h - 26
-    if (!inTop && !inBottom) return
+    if (!inTop && !inBottom) return null
+    const dur = pr.media?.duration || 0
+    const v = viewRef.current || { s: 0, e: dur }
     const t = v.s + (Math.max(0, Math.min(r.width, x)) / r.width) * (v.e - v.s)
-    const tr = inTop ? mainTrack : extTrack
-    if (!tr) return
-    const s = tr.segments.find((q) => t >= q.start && t < q.end)
-    if (!s) return
-    setEditing({ trackId: tr.id, segId: s.id })
-    setEditVal(s.text)
+    const trs: any[] = pr.tracks || []
+    const tr = inTop ? trs.find((q) => q.role === 'main') : trs.find((q) => q.role === 'secondary')
+    if (!tr) return null
+    const s = (tr.segments || []).find((q: any) => t >= q.start && t < q.end)
+    return s ? { tr, s } : null
+  }
+
+  const editTextBox = (hit: any) => {
+    setEditing({ trackId: hit.tr.id, segId: hit.s.id })
+    setEditVal(hit.s.text || '')
+    const pr = projectRef.current
+    const mid = hit.tr.role === 'main' ? hit.s.id : ((pr?.bindings || []).find((b: any) => b.ext === hit.s.id)?.main || null)
+    if (mid) setSelected([mid])
+  }
+
+  const onCanvasDblClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const hit = hitTextBoxAt(e.clientX, e.clientY)
+    if (!hit) return
+    editTextBox(hit)
     e.preventDefault()
   }
 
@@ -1122,6 +1134,9 @@ export default function App() {
     if (!c || !pr) return
     const dur = pr.media?.duration || peaks?.duration || 0
     if (!dur) return
+    // 点在轨道内文字框上 → 进入文本编辑（单击即可），不做设起点/终点/seek 的时间轴操作
+    const thit = hitTextBoxAt(e.clientX, e.clientY)
+    if (thit) { editTextBox(thit); e.preventDefault(); return }
     const v = viewRef.current || { s: 0, e: dur }
     const span = Math.max(1, v.e - v.s)
     const r = c.getBoundingClientRect()
@@ -1233,11 +1248,8 @@ export default function App() {
       const el = e.target as HTMLElement
       const tag = el?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
-        // Aegisub-like: Space plays when a row is merely focused (value unchanged since focus);
-        // once you actually type, Space goes back to being a text character.
-        if (e.code === 'Space' && tag === 'INPUT' && (el as HTMLInputElement).dataset.v0 === (el as HTMLInputElement).value) {
-          e.preventDefault(); togglePlay()
-        }
+        // 正在文本输入：空格就是空格（不再被拦截成播放）；Esc = 退出输入框（之后空格才会播放）
+        if (e.key === 'Escape' && tag !== 'SELECT') (el as HTMLElement).blur()
         return
       }
       if (e.code === 'Space') { e.preventDefault(); togglePlay() }
@@ -1282,15 +1294,6 @@ export default function App() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [togglePlay, undo, redo, splitAtPlayhead, mergeSelected, deleteSelected, zoomBy, focusCue, togglePending, saveProject])
-
-  useEffect(() => {
-    const onFocusIn = (ev: FocusEvent) => {
-      const el = ev.target as HTMLInputElement
-      if (el && el.tagName === 'INPUT') el.dataset.v0 = el.value
-    }
-    window.addEventListener('focusin', onFocusIn)
-    return () => window.removeEventListener('focusin', onFocusIn)
-  }, [])
 
   const clickRow = (id: string, e: React.MouseEvent) => {
     if (e.shiftKey && selAnchor.current) {
