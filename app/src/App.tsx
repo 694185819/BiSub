@@ -168,8 +168,7 @@ export default function App() {
     if (p) await openMediaPath(p)
   }, [openMediaPath])
 
-  const importSubtitle = useCallback(async () => {
-    const p = await window.bsub.openSubtitle()
+  const importSubtitlePath = useCallback(async (p: string) => {
     if (!p) return
     setBusy('读取字幕…')
     try {
@@ -197,6 +196,11 @@ export default function App() {
     } catch (e: any) { setErr(String(e)) } finally { setBusy('') }
   }, [lang])
 
+  const importSubtitle = useCallback(async () => {
+    const p = await window.bsub.openSubtitle()
+    if (p) await importSubtitlePath(p)
+  }, [importSubtitlePath])
+
   const saveProject = useCallback(async () => {
     if (!project) return
     const p = await window.bsub.saveFile({ title: '保存工程', defaultPath: (media ? media.path.replace(/\.[^.]+$/, '') : 'project') + '.bsub.json', filters: [{ name: 'BiSub 工程', extensions: ['json'] }] })
@@ -206,8 +210,7 @@ export default function App() {
     else setErr(r.error)
   }, [project, media])
 
-  const openProject = useCallback(async () => {
-    const p = await window.bsub.openProject()
+  const openProjectPath = useCallback(async (p: string) => {
     if (!p) return
     try {
       const r = await window.bsub.readFile(p)
@@ -225,6 +228,21 @@ export default function App() {
       }
     } catch (e: any) { setErr(String(e)) }
   }, [])
+
+  const openProject = useCallback(async () => {
+    const p = await window.bsub.openProject()
+    if (p) await openProjectPath(p)
+  }, [openProjectPath])
+
+  useEffect(() => {
+    window.bsub.onOpenPath(async (payload: any) => {
+      try {
+        if (payload?.media) await openMediaPath(payload.media)
+        if (payload?.project) await openProjectPath(payload.project)
+        if (payload?.sub) await importSubtitlePath(payload.sub)
+      } catch (e: any) { setErr(String(e)) }
+    })
+  }, [openMediaPath, openProjectPath, importSubtitlePath])
 
   const doExport = useCallback(async (kind: 'srt' | 'ass') => {
     if (!project || !track) return

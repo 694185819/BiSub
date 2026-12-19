@@ -28,6 +28,12 @@ protocol.registerSchemesAsPrivileged([
 
 let win = null
 
+function argValue(name) {
+  const argv = process.argv || []
+  const i = argv.indexOf(name)
+  return i >= 0 && i + 1 < argv.length ? argv[i + 1] : null
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1500,
@@ -50,6 +56,12 @@ function createWindow() {
     win.loadFile(path.join(APP_DIR, 'dist', 'index.html'))
   }
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' } })
+  win.webContents.once('did-finish-load', () => {
+    const payload = { media: argValue('--open'), sub: argValue('--sub'), project: argValue('--project') }
+    if (payload.media || payload.sub || payload.project) {
+      setTimeout(() => win.webContents.send('open-path', payload), 400)
+    }
+  })
 }
 
 app.whenReady().then(() => {
