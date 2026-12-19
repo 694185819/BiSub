@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { splitSegmentText, mergeSegments, findCueAt, similarity } from './ops'
+import { splitSegmentText, mergeSegments, findCueAt, similarity, normView, cueView, zoomView } from './ops'
 
 declare global {
   interface Window {
@@ -81,6 +81,7 @@ export default function App() {
   const [recipe, setRecipe] = useState('raw')
   const [onlyDiff, setOnlyDiff] = useState(true)
   const [bilingualView, setBilingualView] = useState(false)
+  const [view, setView] = useState<{ s: number; e: number } | null>(null)
   const [hotwords, setHotwords] = useState('コルシカ,ウォリック,トワイライツ,ノーマル,タグ付き')
   const [models, setModels] = useState<any[]>([])
   const [relisten, setRelisten] = useState<{ results: any[] } | null>(null)
@@ -93,19 +94,23 @@ export default function App() {
   const curRef = useRef(0)
   const selAnchor = useRef<string | null>(null)
   const pathsRef = useRef<any>(null)
-  const modeRef = useRef({ peaks: null as any, project: null as any, activeTrack: 'main' })
+  const modeRef = useRef({ peaks: null as any, project: null as any, activeTrack: 'main', view: null as any, selected: [] as string[] })
   const projectRef = useRef<Project | null>(null)
   const dragRef = useRef<{ segId: string; edge: 'start' | 'end' } | null>(null)
   const activeTrackRef = useRef('main')
   const seekRef = useRef<(ms: number) => void>(() => {})
   const pendingSeekRef = useRef<number | null>(null)
+  const viewRef = useRef<{ s: number; e: number } | null>(null)
+  const selectedRef = useRef<string[]>([])
 
   useEffect(() => { projectRef.current = project }, [project])
   useEffect(() => { activeTrackRef.current = activeTrack }, [activeTrack])
+  useEffect(() => { viewRef.current = view }, [view])
+  useEffect(() => { selectedRef.current = selected }, [selected])
 
   useEffect(() => { playingRef.current = playing }, [playing])
   useEffect(() => { curRef.current = currentMs }, [currentMs])
-  useEffect(() => { modeRef.current = { peaks, project, activeTrack } }, [peaks, project, activeTrack])
+  useEffect(() => { modeRef.current = { peaks, project, activeTrack, view, selected } }, [peaks, project, activeTrack, view, selected])
 
   useEffect(() => {
     window.bsub.paths().then((p: any) => { pathsRef.current = p })
@@ -185,11 +190,12 @@ export default function App() {
       setProject(prj)
       setActiveTrack('main')
       setSelected([])
+      setView(null)
       setMedia({ path: p, duration: pr.duration, audioTracks: pr.audio.length, audioTrack: prj.media.audioTrack || 0 })
       setPeaks(null)
       autoProxy(p, prj.media.audioTrack || 0)
       setBusy('分析波形…')
-      core('peaks', p, '--track', String(prj.media.audioTrack || 0), '--hz', '20').then((pk) => setPeaks(pk)).catch((e) => setErr(String(e))).finally(() => setBusy(''))
+      core('peaks', p, '--track', String(prj.media.audioTrack || 0), '--hz', '100').then((pk) => setPeaks(pk)).catch((e) => setErr(String(e))).finally(() => setBusy(''))
     } catch (e: any) {
       setErr(String(e))
       setBusy('')
@@ -311,12 +317,14 @@ export default function App() {
       setProject(prj)
       setActiveTrack('main')
       setSelected([])
+      const firstSeg = (prj.tracks?.find((t: any) => t.role === 'main') || prj.tracks?.[0])?.segments?.[0]
+      setView(firstSeg && prj.media?.duration ? cueView(firstSeg, prj.media.duration) : null)
       if (prj.media?.path) {
         setBusy('探测媒体…')
         const pr = await core('probe', prj.media.path)
         setMedia({ path: prj.media.path, duration: pr.duration, audioTracks: pr.audio.length, audioTrack: prj.media.audioTrack || 0 })
         autoProxy(prj.media.path, prj.media.audioTrack || 0)
-        core('peaks', prj.media.path, '--track', String(prj.media.audioTrack || 0), '--hz', '20').then((pk) => setPeaks(pk)).catch(() => {})
+        core('peaks', prj.media.path, '--track', String(prj.media.audioTrack || 0), '--hz', '100').then((pk) => setPeaks(pk)).catch(() => {})
         setBusy('')
       }
     } catch (e: any) { setErr(String(e)) }
@@ -470,7 +478,7 @@ export default function App() {
   }, [applySeek])
   useEffect(() => { seekRef.current = applySeek }, [applySeek])
 
-  // --- waveform rendering ---
+  // --- waveform rendering: zoomed view [view.s, view.e] (null = whole file) ---
   const draw = useCallback(() => {
     const c = canvasRef.current
     const mk = modeRef.current
@@ -484,26 +492,58 @@ export default function App() {
     const pk = mk.peaks
     const dur = mk.project?.media?.duration || pk?.duration || 0
     if (!pk || !dur) return
+    const v = mk.view || { s: 0, e: dur }
+    const span = Math.max(1, v.e - v.s)
+    const xOf = (t: number) => ((t - v.s) / span) * w
+
+    // time ruler
+    const rulerH = 16
+    ctx.fillStyle = '#161b22'; ctx.fillRect(0, 0, w, rulerH)
+    const cands = [0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
+    let step = 600
+    for (const cd of cands) { if ((cd * 1000 / span) * w >= 90) { step = cd; break } }
+    ctx.fillStyle = '#7b8794'; ctx.font = '10px Consolas, monospace'; ctx.textBaseline = 'top'
+    for (let tt = Math.ceil(v.s / 1000 / step) * step; tt * 1000 < v.e; tt += step) {
+      const x = xOf(tt * 1000)
+      ctx.fillRect(Math.round(x), 0, 1, rulerH)
+      const mm = Math.floor(tt / 60), ss = tt - mm * 60
+      const lab = step < 1 ? `${mm}:${ss.toFixed(1).padStart(4, '0')}` : `${mm}:${String(Math.round(ss)).padStart(2, '0')}`
+      ctx.fillText(lab, x + 4, 3)
+    }
+
+    // waveform: max of the peak buckets covered by each pixel
     const n = pk.peaks.length
-    const mid = h / 2
+    const top = rulerH
+    const inner = h - rulerH - 20
+    const mid = top + inner / 2
+    const bhMax = inner / 2 * 0.92
     ctx.fillStyle = '#4a7ec7'
     for (let x = 0; x < w; x++) {
-      const p0 = Math.floor((x / w) * n), p1 = Math.max(p0 + 1, Math.floor(((x + 1) / w) * n))
+      const t0 = v.s + (x / w) * span, t1 = v.s + ((x + 1) / w) * span
+      const i0 = Math.floor((t0 / dur) * n), i1 = Math.max(i0 + 1, Math.floor((t1 / dur) * n))
       let m = 0
-      for (let i = p0; i < p1 && i < n; i++) { if (pk.peaks[i] > m) m = pk.peaks[i] }
-      const bh = Math.max(1, m * h * 0.46)
+      for (let i = Math.max(0, i0); i < i1 && i < n; i++) { if (pk.peaks[i] > m) m = pk.peaks[i] }
+      const bh = Math.max(1, m * bhMax)
       ctx.fillRect(x, mid - bh, 1, bh * 2)
     }
-    // cue blocks
+
+    // cue blocks (selected brighter) + boundary ticks inside the view
     const t = (mk.project?.tracks || []).find((x: any) => x.id === mk.activeTrack) || mk.project?.tracks?.[0]
-    ctx.fillStyle = 'rgba(242,184,75,0.30)'
+    const selIds: string[] = mk.selected || []
     for (const s of t?.segments || []) {
-      const x0 = (s.start / dur) * w, x1 = Math.max(x0 + 1, (s.end / dur) * w)
-      ctx.fillRect(x0, h - 18, x1 - x0, 16)
+      if (s.end < v.s || s.start > v.e) continue
+      const x0 = xOf(s.start), x1 = xOf(s.end)
+      const isSel = selIds.includes(s.id)
+      ctx.fillStyle = isSel ? 'rgba(242,184,75,0.55)' : 'rgba(242,184,75,0.22)'
+      ctx.fillRect(Math.max(0, x0), h - 16, Math.max(1, Math.min(w, x1) - Math.max(0, x0)), 14)
+      ctx.fillStyle = isSel ? '#ffd166' : 'rgba(242,184,75,0.5)'
+      if (x0 >= 0 && x0 <= w) ctx.fillRect(Math.round(x0), top, 1, h - top)
+      if (x1 >= 0 && x1 <= w) ctx.fillRect(Math.round(x1), top, 1, h - top)
     }
+
     // playhead
-    const px = (curRef.current / dur) * w
-    ctx.fillStyle = '#ff5c5c'; ctx.fillRect(px - 1, 0, 2, h)
+    const px = xOf(curRef.current)
+    if (px >= -2 && px <= w + 2) { ctx.fillStyle = '#ff5c5c'; ctx.fillRect(Math.round(px) - 1, 0, 2, h) }
   }, [])
 
   useEffect(() => {
@@ -513,7 +553,40 @@ export default function App() {
     return () => window.removeEventListener('resize', onResize)
   }, [model, draw])
 
-  useEffect(() => { draw() }, [peaks, project, activeTrack, currentMs, draw])
+  useEffect(() => { draw() }, [peaks, project, activeTrack, currentMs, view, selected, draw])
+
+  const focusCue = useCallback((seg: { start: number; end: number }) => {
+    const dur = projectRef.current?.media?.duration || 0
+    if (!dur) return
+    setView(cueView(seg, dur))
+  }, [])
+
+  const zoomBy = useCallback((factor: number) => {
+    const dur = projectRef.current?.media?.duration || 0
+    if (!dur) return
+    const v = viewRef.current || { s: 0, e: dur }
+    const nv = zoomView(v, 0.5, factor, dur)
+    setView(nv.e - nv.s >= dur - 1 ? null : nv)
+  }, [])
+
+  // mouse wheel = zoom around the cursor (Aegisub style)
+  useEffect(() => {
+    const c = canvasRef.current
+    if (!c) return
+    const onWheel = (ev: WheelEvent) => {
+      const dur = projectRef.current?.media?.duration || 0
+      if (!dur) return
+      ev.preventDefault()
+      const r = c.getBoundingClientRect()
+      const frac = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width))
+      const v = viewRef.current || { s: 0, e: dur }
+      const factor = Math.exp(Math.sign(ev.deltaY) * Math.min(240, Math.abs(ev.deltaY)) * 0.0022)
+      const nv = zoomView(v, frac, factor, dur)
+      setView(nv.e - nv.s >= dur - 1 ? null : nv)
+    }
+    c.addEventListener('wheel', onWheel, { passive: false })
+    return () => c.removeEventListener('wheel', onWheel)
+  }, [])
 
   useEffect(() => {
     let raf = 0
@@ -523,6 +596,12 @@ export default function App() {
         if (v) {
           const ms = Math.round(v.currentTime * 1000)
           if (Math.abs(ms - curRef.current) > 20) { curRef.current = ms; setCurrentMs(ms) }
+          const vv = viewRef.current
+          const dur = projectRef.current?.media?.duration || 0
+          if (vv && dur && vv.e - vv.s < dur - 1 && (ms > vv.e - 150 || ms < vv.s)) {
+            const sp = vv.e - vv.s
+            setView(normView(ms - sp * 0.08, ms + sp * 0.92, dur))
+          }
         }
         draw()
       }
@@ -532,25 +611,54 @@ export default function App() {
     return () => cancelAnimationFrame(raf)
   }, [draw])
 
+  const dragEdgeTo = useCallback((segId: string, edge: 'start' | 'end', ms: number) => {
+    setProject((prev) => {
+      if (!prev) return prev
+      const next: Project = JSON.parse(JSON.stringify(prev))
+      const tr = next.tracks.find((t) => t.id === activeTrackRef.current) || next.tracks[0]
+      const s = tr?.segments.find((x) => x.id === segId)
+      if (s) {
+        if (edge === 'start') s.start = Math.min(ms, s.end - 20)
+        else s.end = Math.max(ms, s.start + 20)
+      }
+      return next
+    })
+  }, [])
+
   const onCanvasDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const c = canvasRef.current
     const pr = projectRef.current
     if (!c || !pr) return
     const dur = pr.media?.duration || peaks?.duration || 0
     if (!dur) return
+    const v = viewRef.current || { s: 0, e: dur }
+    const span = Math.max(1, v.e - v.s)
     const r = c.getBoundingClientRect()
     const x = e.clientX - r.left
+    const ms = Math.round(Math.max(0, Math.min(dur, v.s + (x / r.width) * span)))
     const tr = pr.tracks.find((t) => t.id === activeTrackRef.current) || pr.tracks[0]
     let best: { segId: string; edge: 'start' | 'end'; d: number } | null = null
     for (const s of tr?.segments || []) {
       for (const edge of ['start', 'end'] as const) {
-        const px = ((edge === 'start' ? s.start : s.end) / dur) * r.width
+        const px = (((edge === 'start' ? s.start : s.end) - v.s) / span) * r.width
         const d = Math.abs(px - x)
-        if (d <= 7 && (!best || d < best.d)) best = { segId: s.id, edge, d }
+        if (d <= 6 && (!best || d < best.d)) best = { segId: s.id, edge, d }
       }
     }
     if (best) { dragRef.current = { segId: best.segId, edge: best.edge }; e.preventDefault(); return }
-    seek(Math.max(0, Math.min(dur, (x / r.width) * dur)))
+
+    // Aegisub way: with one cue selected, left button sets its start, right button sets its end
+    const sel = selectedRef.current
+    const single = sel.length === 1 ? tr?.segments.find((s) => s.id === sel[0]) : null
+    if (single && (e.button === 0 || e.button === 2)) {
+      const edge: 'start' | 'end' = e.button === 2 ? 'end' : 'start'
+      dragRef.current = { segId: single.id, edge }
+      dragEdgeTo(single.id, edge, ms)
+      seek(ms)
+      e.preventDefault()
+      return
+    }
+    seek(ms)
   }
 
   useEffect(() => {
@@ -562,19 +670,11 @@ export default function App() {
       const dur = pr.media?.duration || 0
       if (!dur) return
       const r = c.getBoundingClientRect()
-      const ms = Math.round(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * dur)
+      const v = viewRef.current || { s: 0, e: dur }
+      const span = Math.max(1, v.e - v.s)
+      const ms = Math.round(v.s + Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * span)
       const { segId, edge } = dragRef.current
-      setProject((prev) => {
-        if (!prev) return prev
-        const next: Project = JSON.parse(JSON.stringify(prev))
-        const tr = next.tracks.find((t) => t.id === activeTrackRef.current) || next.tracks[0]
-        const s = tr?.segments.find((x) => x.id === segId)
-        if (s) {
-          if (edge === 'start') s.start = Math.min(ms, s.end - 20)
-          else s.end = Math.max(ms, s.start + 20)
-        }
-        return next
-      })
+      dragEdgeTo(segId, edge, ms)
     }
     const onUp = () => {
       if (!dragRef.current) return
@@ -584,7 +684,7 @@ export default function App() {
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
     return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp) }
-  }, [pushHistory])
+  }, [pushHistory, dragEdgeTo])
 
   const togglePlay = useCallback(() => {
     const v = videoRef.current
@@ -594,18 +694,37 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      const el = e.target as HTMLElement
+      const tag = el?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+        // Aegisub-like: Space plays when a row is merely focused (value unchanged since focus);
+        // once you actually type, Space goes back to being a text character.
+        if (e.code === 'Space' && tag === 'INPUT' && (el as HTMLInputElement).dataset.v0 === (el as HTMLInputElement).value) {
+          e.preventDefault(); togglePlay()
+        }
+        return
+      }
       if (e.code === 'Space') { e.preventDefault(); togglePlay() }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo() }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo() }
       else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); splitAtPlayhead() }
       else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'c') { e.preventDefault(); mergeSelected() }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected() }
+      else if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomBy(0.5) }
+      else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomBy(2) }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [togglePlay, undo, redo, splitAtPlayhead, mergeSelected, deleteSelected])
+  }, [togglePlay, undo, redo, splitAtPlayhead, mergeSelected, deleteSelected, zoomBy])
+
+  useEffect(() => {
+    const onFocusIn = (ev: FocusEvent) => {
+      const el = ev.target as HTMLInputElement
+      if (el && el.tagName === 'INPUT') el.dataset.v0 = el.value
+    }
+    window.addEventListener('focusin', onFocusIn)
+    return () => window.removeEventListener('focusin', onFocusIn)
+  }, [])
 
   const clickRow = (id: string, e: React.MouseEvent) => {
     if (e.shiftKey && selAnchor.current) {
@@ -615,7 +734,7 @@ export default function App() {
     if (e.ctrlKey || e.metaKey) {
       selAnchor.current = id
       setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
-    } else { selAnchor.current = id; setSelected([id]) }
+    } else { selAnchor.current = id; setSelected([id]); const sg = segs.find((s) => s.id === id); if (sg) focusCue(sg) }
   }
 
   const updateSeg = (id: string, patch: Partial<Seg>, snap = true, trackId?: string) => {
@@ -767,7 +886,7 @@ export default function App() {
                   {mainTrack.segments.map((s, i) => {
                     const e = extByStart.get(s.start)
                     return (
-                      <tr key={s.id} className={(selected.includes(s.id) ? 'sel ' : '') + (activeMainSeg?.id === s.id ? 'cur' : '')} onClick={(ev) => { setSelected([s.id]); seek(s.start) }}>
+                      <tr key={s.id} className={(selected.includes(s.id) ? 'sel ' : '') + (activeMainSeg?.id === s.id ? 'cur' : '')} onClick={(ev) => { setSelected([s.id]); seek(s.start); focusCue(s) }}>
                         <td className="idx">{i + 1}</td>
                         <td className="tin" style={{ fontFamily: 'Consolas,monospace' }}>{fmtShort(s.start)}</td>
                         <td className="tin" style={{ fontFamily: 'Consolas,monospace' }}>{fmtShort(s.end)}</td>
@@ -844,11 +963,15 @@ export default function App() {
 
       <div className="wavewrap">
         <div className="wavehint">
-          <span>波形（点击跳转，拖字幕块边缘调起止）</span>
-          <span>时长 {fmt(project?.media?.duration || 0)}</span>
-          <span>空格 播放/暂停 · B 拆分 · C 合并 · Del 删除 · Ctrl+Z/Y 撤销重做 · 点击行=选中并跳转 · Ctrl/Shift 多选</span>
+          <span>波形 · 滚轮缩放 · 左键设所选句开头 / 右键设结尾 · 拖边缘微调</span>
+          <span>视窗 {view ? `${fmtShort(view.s)}–${fmtShort(view.e)}` : '全览'} · 时长 {fmt(project?.media?.duration || 0)}</span>
+          <button onClick={() => zoomBy(0.5)} title="放大">放大 +</button>
+          <button onClick={() => zoomBy(2)} title="缩小">缩小 −</button>
+          <button onClick={() => setView(null)} title="显示整段音频">全览</button>
+          <button onClick={() => { const sg = segs.find((s) => selected.includes(s.id)) || activeSeg; if (sg) { focusCue(sg); seek(sg.start) } }} title="把视窗缩到所选句">定位所选</button>
+          <span>空格 播放/暂停 · B 拆分 · C 合并 · Del 删除 · Ctrl+Z/Y 撤销 · Ctrl/Shift 多选</span>
         </div>
-        <canvas ref={canvasRef} className="wave" onMouseDown={onCanvasDown} />
+        <canvas ref={canvasRef} className="wave" onMouseDown={onCanvasDown} onContextMenu={(e) => e.preventDefault()} />
       </div>
     </div>
   )

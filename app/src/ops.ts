@@ -44,6 +44,31 @@ export function findCueAt(segs: Seg[], t: number, margin = 40): Seg | null {
   return null
 }
 
+/** Clamp a view range [s,e] (ms) into [0,dur] keeping the span between 300 ms and the duration. */
+export function normView(s: number, e: number, dur: number): { s: number; e: number } {
+  if (!dur || dur <= 0) return { s: 0, e: 0 }
+  const span = Math.max(300, Math.min(dur, e - s))
+  const ns = Math.max(0, Math.min(dur - span, s))
+  return { s: ns, e: ns + span }
+}
+
+/** Aegisub-ish default zoom for a cue: about 4x its length (min 4 s), cue centred. */
+export function cueView(seg: { start: number; end: number }, dur: number): { s: number; e: number } {
+  const d = Math.max(1, seg.end - seg.start)
+  const span = Math.max(4000, d * 4)
+  const pad = (span - d) / 2
+  return normView(seg.start - pad, seg.end + pad, dur)
+}
+
+/** Zoom a view around an anchor pixel, keeping the time under the cursor fixed. */
+export function zoomView(v: { s: number; e: number }, frac: number, factor: number, dur: number): { s: number; e: number } {
+  const span0 = Math.max(1, v.e - v.s)
+  const anchor = v.s + frac * span0
+  const span = Math.max(300, Math.min(dur, span0 * factor))
+  const ns = Math.max(0, Math.min(dur - span, anchor - frac * span))
+  return { s: ns, e: ns + span }
+}
+
 const PUNCT = /[\s、。！？!?…‥・—ー~～「」『』（）()"♪,.';:※⋯\u3000]/g
 export function normText(s: string): string {
   return (s || '').replace(PUNCT, '')

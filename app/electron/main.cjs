@@ -83,6 +83,64 @@ function createWindow() {
         app.quit()
       }, delay)
     }
+    if (argValue('--selftest') === '1') {
+      const wc = win.webContents
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+      const read = async (label) => {
+        try {
+          const r = await wc.executeJavaScript(`(() => {
+            const tr = document.querySelector('table.cues tbody tr');
+            const ins = tr ? tr.querySelectorAll('input.tin') : [];
+            const v = document.querySelector('video');
+            const hint = document.querySelector('.wavehint');
+            return { start: ins[0] ? ins[0].value : null, end: ins[1] ? ins[1].value : null,
+                     hint: hint ? hint.innerText.slice(0, 90) : null, paused: v ? v.paused : null,
+                     t: v ? Math.round(v.currentTime * 1000) : null, sel: document.querySelectorAll('tr.sel').length }
+          })()`)
+          console.log('[selftest] ' + label + ' ' + JSON.stringify(r))
+          return r
+        } catch (e) { console.log('[selftest] read-err ' + e); return null }
+      }
+      const click = (x, y, button) => {
+        wc.sendInputEvent({ type: 'mouseMove', x: Math.round(x), y: Math.round(y) })
+        wc.sendInputEvent({ type: 'mouseDown', x: Math.round(x), y: Math.round(y), button, clickCount: 1 })
+        wc.sendInputEvent({ type: 'mouseUp', x: Math.round(x), y: Math.round(y), button, clickCount: 1 })
+      }
+      setTimeout(async () => {
+        try {
+          await read('before')
+          const rect = await wc.executeJavaScript('(() => { const r = document.querySelector("canvas.wave").getBoundingClientRect(); return [r.left, r.top, r.width, r.height] })()')
+          console.log('[selftest] rect ' + JSON.stringify(rect))
+          click(900, 163, 'left')
+          await sleep(500)
+          await read('after-row-click')
+          const v = await wc.executeJavaScript('(() => { const e = document.querySelector(".wavehint").innerText; const m = e.match(/视窗 ([0-9:.]+)–([0-9:.]+)/); return m ? [m[1], m[2]] : null })()')
+          console.log('[selftest] view-labels ' + JSON.stringify(v))
+          wc.sendInputEvent({ type: 'keyDown', keyCode: 'Space' })
+          wc.sendInputEvent({ type: 'keyUp', keyCode: 'Space' })
+          await sleep(400)
+          await read('after-space-from-input-focus')
+          wc.sendInputEvent({ type: 'keyDown', keyCode: 'Space' })
+          wc.sendInputEvent({ type: 'keyUp', keyCode: 'Space' })
+          await sleep(300)
+          await read('after-space-pause')
+          click(rect[0] + ((94300 - 92930) / 4800) * rect[2], rect[1] + rect[3] / 2, 'left')
+          await sleep(500)
+          await read('after-left-click')
+          click(rect[0] + ((96500 - 92930) / 4800) * rect[2], rect[1] + rect[3] / 2, 'right')
+          await sleep(500)
+          await read('after-right-click')
+          wc.sendInputEvent({ type: 'mouseWheel', x: Math.round(rect[0] + rect[2] / 2), y: Math.round(rect[1] + rect[3] / 2), deltaX: 0, deltaY: -300, wheelTicksY: 3, canScroll: true })
+          await sleep(500)
+          await read('after-wheel')
+          wc.sendInputEvent({ type: 'keyDown', keyCode: 'Space' })
+          wc.sendInputEvent({ type: 'keyUp', keyCode: 'Space' })
+          await sleep(800)
+          await read('after-space')
+        } catch (e) { console.log('[selftest] ERR ' + (e && e.stack || e)) }
+        app.quit()
+      }, parseInt(argValue('--selftest-delay') || '6500', 10))
+    }
   })
 }
 
