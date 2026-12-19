@@ -194,6 +194,20 @@ export default function App() {
   }, [extTrack])
   const activeMainSeg = useMemo(() => mainTrack?.segments.find((s) => currentMs >= s.start && currentMs < s.end), [mainTrack, currentMs])
   const activePreviewExt = useMemo(() => extTrack?.segments.find((s) => currentMs >= s.start && currentMs < s.end), [extTrack, currentMs])
+  // 已对齐 = 有绑定、且(>=80%的)副轨句与绑定主轨句起止完全一致 → 对齐按钮置灰显示「已对齐」
+  const isAligned = useMemo(() => {
+    if (!project || !extTrack?.segments?.length) return false
+    const bds = project.bindings || []
+    if (!bds.length) return false
+    const mainById = new Map(mainTrack.segments.map((s) => [s.id, s]))
+    const extById = new Map(extTrack.segments.map((s) => [s.id, s]))
+    let ok = 0
+    for (const b of bds) {
+      const m = mainById.get(b.main); const e = extById.get(b.ext)
+      if (m && e && m.start === e.start && m.end === e.end) ok++
+    }
+    return ok >= Math.max(1, Math.floor(extTrack.segments.length * 0.8))
+  }, [project, extTrack, mainTrack])
 
   const pushHistory = useCallback((p: Project) => {
     setHistory((h) => { const nh = h.slice(0, hip + 1); nh.push(JSON.parse(JSON.stringify(p))); return nh.slice(-50) })
@@ -1243,7 +1257,9 @@ export default function App() {
         <button onClick={openMedia}>打开媒体</button>
         <button onClick={importSubtitle} disabled={!project}>导入字幕</button>
         <button onClick={importSecondary} disabled={!project} title="把外语（OCR 源/外字幕）导入副轨，然后可对齐">导入副字幕</button>
-        <button onClick={runAlign} disabled={!project || !(project.tracks?.some((t) => t.role === 'secondary' && t.segments?.length))} title="把副轨按主轨时间轴对齐、切分（GANGSTA 规则）">双语对齐</button>
+        <button onClick={runAlign} disabled={!project || isAligned || !(project.tracks?.some((t) => t.role === 'secondary' && t.segments?.length))}
+          title={isAligned ? '已对齐：副轨时间与主轨一致（重新导入副字幕后会自动变回可点）' : '把副轨按主轨时间轴对齐、切分（GANGSTA 规则）'}
+          style={isAligned ? { opacity: 0.5 } : undefined}>{isAligned ? '已对齐' : '双语对齐'}</button>
         <button onClick={openProject}>打开工程</button>
         {autoSaved && <button onClick={restoreAutosave} title="恢复上一次自动保存的工程（每 2.5 秒静默存一次）">恢复自动保存</button>}
         <button onClick={() => saveProject()} disabled={!project} title="保存工程（Ctrl+S）；Ctrl+Shift+S 另存为">保存工程</button>
