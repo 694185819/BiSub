@@ -69,6 +69,14 @@ I:\BiSub\
       → 截窗→demucs --two-stems vocals→16k mono（按窗口缓存）→ `relisten --recipe vocals` 用。
       实测 4.2s 窗口 29s（含模型下载）、e-0003 重听 21s → 「ちったまともに稼げよ」。
       注意：`vocals` 只支持重听窗口；整集转写用 raw/denoise/center 等。
+- [x] **常驻 Python sidecar**（`core/bsub/sidecar.py` + main.cjs）：一行一条 JSON 走 stdin/stdout；
+      `asr.load_model` 按进程缓存 → 首次重听 14.5s（含加载），之后 **1.3s**（模型不再重复加载）
+- [x] **回写 orig 校验**：界面导入字幕时给每条记 `orig`；patch._plain 归一化省略号/空格；
+      文件被外部改过的行 → 进 skipped 并显示「跳过·原文件已改 → 导入时: …」（实测：改一行后 changed 2→1, skipped 1）
+- [x] **自动保存/恢复**：工程变动后 2.5s 静默写 `%APPDATA%/bisub/autosave.bsub.json`；
+      顶栏出现「恢复自动保存」按钮；`file:write` 改成临时文件 + rename 原子写
+- [x] **编辑手感**：↑/↓ 选上/下一句；Alt+←/→ 挪 start ±10ms（+Shift 挪 end）；Shift+滚轮 平移视窗；
+      拖动边界吸附到相邻句边界 / 播放头（8px 容差），否则取整 10ms
 - [ ] M6 打包（按用户要求暂缓）
 - [ ] M5+ 人声分离（Demucs）/中置声道、A/B 面板、本机校准
 - [ ] M6 打包：electron-builder 出安装包；Python/FFmpeg/模型按需

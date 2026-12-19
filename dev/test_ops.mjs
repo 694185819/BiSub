@@ -1,4 +1,4 @@
-import { splitSegmentText, mergeSegments, findCueAt, similarity, normView, cueView, zoomView, syncBoundTimes, wordsSpan } from '../app/src/ops.ts'
+import { splitSegmentText, mergeSegments, findCueAt, similarity, normView, cueView, zoomView, syncBoundTimes, wordsSpan, snapTime } from '../app/src/ops.ts'
 
 function eq(a, b, msg) {
   if (a !== b && JSON.stringify(a) !== JSON.stringify(b)) {
@@ -67,3 +67,9 @@ eq(syncBoundTimes(bp, 'main', 'm2', 1000, 2000), 0, '无绑定、无同时间标
 eq(wordsSpan([{ s: 100, e: 200, w: 'a' }, { s: 250, e: 400, w: 'b' }], { start: 150, end: 350 }), { start: 100, end: 400 }, '词级时间码跨度 100–400')
 eq(wordsSpan([], { start: 0, end: 100 }), null, '无词 → null')
 eq(wordsSpan([{ s: 5000, e: 5100 }], { start: 150, end: 350 }), null, '离得太远的词不算')
+
+// snapTime (drag snapping)
+eq(snapTime(1000, [900, 1200], 50), 1000, '不在容差内不吸附')
+eq(snapTime(1040, [1000], 50), 1000, '在容差内吸到 1000')
+eq(snapTime(1040, [1000, 1030], 50), 1030, '吸最近的那个')
+eq(snapTime(1040, [], 50), 1040, '无候选不变')

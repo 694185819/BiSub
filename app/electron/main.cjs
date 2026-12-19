@@ -29,6 +29,64 @@ protocol.registerSchemesAsPrivileged([
 
 let win = null
 
+// --- resident Python sidecar (keeps the ASR model warm between UI requests) ---
+let sidecar = null
+let sidecarSeq = 1
+let sidecarBuf = ''
+const sidecarWaiters = new Map()
+
+function startSidecar() {
+  if (sidecar && sidecar.exitCode === null && !sidecar.killed) return sidecar
+  const py = findPython()
+  const env = Object.assign({}, process.env, {
+    PYTHONIOENCODING: 'utf-8',
+    PYTHONPATH: CORE_DIR + (process.env.PYTHONPATH ? path.delimiter + process.env.PYTHONPATH : ''),
+  })
+  const p = spawn(py, ['-u', '-m', 'bsub.sidecar'], { cwd: CORE_DIR, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+  sidecar = p
+  sidecarBuf = ''
+  p.stdout.on('data', (d) => {
+    sidecarBuf += d.toString('utf8')
+    let i
+    while ((i = sidecarBuf.indexOf('\n')) >= 0) {
+      const line = sidecarBuf.slice(0, i)
+      sidecarBuf = sidecarBuf.slice(i + 1)
+      if (!line.trim()) continue
+      try {
+        const msg = JSON.parse(line)
+        const w = sidecarWaiters.get(msg.id)
+        if (w) { sidecarWaiters.delete(msg.id); w(msg) }
+      } catch (e) { process.stderr.write('[sidecar] bad line: ' + line.slice(0, 200) + '\n') }
+    }
+  })
+  p.stderr.on('data', (d) => { try { process.stderr.write(d) } catch (e) { /* ignore */ } })
+  p.on('exit', () => {
+    if (sidecar === p) sidecar = null
+    const pend = Array.from(sidecarWaiters.values())
+    sidecarWaiters.clear()
+    for (const w of pend) w({ id: 0, ok: false, out: '', err: 'sidecar exited' })
+  })
+  p.on('error', (e) => { if (sidecar === p) sidecar = null; for (const w of sidecarWaiters.values()) w({ id: 0, ok: false, out: '', err: String(e) }); sidecarWaiters.clear() })
+  return p
+}
+
+function runCoreSidecar(args) {
+  return new Promise((resolve) => {
+    let sc
+    try { sc = startSidecar() } catch (e) { resolve({ ok: false, error: String(e) }); return }
+    const id = sidecarSeq++
+    sidecarWaiters.set(id, (msg) => {
+      let json = null
+      try { json = msg.out ? JSON.parse(msg.out) : null } catch (e) { /* not json */ }
+      resolve({ ok: !!msg.ok, json, stdout: msg.out || '', stderr: msg.err || '' })
+    })
+    try { sc.stdin.write(JSON.stringify({ id, argv: args }) + '\n') }
+    catch (e) { sidecarWaiters.delete(id); resolve({ ok: false, error: String(e) }) }
+  })
+}
+
+app.on('will-quit', () => { try { if (sidecar) sidecar.kill() } catch (e) { /* ignore */ } })
+
 function argValue(name) {
   const argv = process.argv || []
   const i = argv.indexOf(name)
@@ -248,7 +306,9 @@ app.whenReady().then(() => {
   ipcMain.handle('file:write', async (_e, filePath, text) => {
     try {
       fs.mkdirSync(path.dirname(filePath), { recursive: true })
-      fs.writeFileSync(filePath, text, 'utf8')
+      const tmp = filePath + '.tmp-' + process.pid
+      fs.writeFileSync(tmp, text, 'utf8')
+      fs.renameSync(tmp, filePath)
       return { ok: true, path: filePath }
     } catch (e) {
       return { ok: false, error: String(e) }
@@ -264,7 +324,9 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('core:run', async (_e, args) => {
-    return await runCore(args || [])
+    const r = await runCoreSidecar(args || [])
+    if (r.ok === false && !r.json && r.stderr === 'sidecar exited') return await runCore(args || [])
+    return r
   })
 
   ipcMain.handle('shell:showItem', async (_e, filePath) => {

@@ -16,17 +16,38 @@ def _import_whisper():
     return WhisperModel
 
 
+_MODEL_CACHE = {}
+
+
 def load_model(model=DEFAULT_MODEL, device="auto", compute_type=None):
-    WhisperModel = _import_whisper()
+    """Load (or return the already-loaded) Whisper model — cached per process.
+
+    The resident sidecar keeps one model in memory, so relisten/transcribe no longer
+    pay the ~13 s load every call.  Only one model is kept (CT2 models are large).
+    """
     if device in (None, "", "auto"):
         device = "cuda"
         compute_type = compute_type or "int8"
+    ct = compute_type or "int8"
+    key = (model, device, ct)
+    hit = _MODEL_CACHE.get(key)
+    if hit is not None:
+        return hit
+    WhisperModel = _import_whisper()
     try:
-        return WhisperModel(model, device=device, compute_type=compute_type or "int8")
+        m = WhisperModel(model, device=device, compute_type=ct)
     except Exception:
         if device == "cuda":
-            return WhisperModel(model, device="cpu", compute_type="int8")
-        raise
+            key = (model, "cpu", ct)
+            hit = _MODEL_CACHE.get(key)
+            if hit is not None:
+                return hit
+            m = WhisperModel(model, device="cpu", compute_type="int8")
+        else:
+            raise
+    _MODEL_CACHE.clear()
+    _MODEL_CACHE[key] = m
+    return m
 
 
 def transcribe(pcm, sr, model_obj, language="ja", beam_size=5, vad=True,

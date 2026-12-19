@@ -91,6 +91,17 @@ export function syncBoundTimes(p: any, trackId: string, segId: string, oldStart:
   return n
 }
 
+/** Snap a time to the nearest candidate within tolerance (cue boundaries / playhead). */
+export function snapTime(ms: number, candidates: number[], tol: number): number {
+  let best = ms
+  let bd = tol
+  for (const c of candidates) {
+    const d = Math.abs(c - ms)
+    if (d <= bd) { bd = d; best = c }
+  }
+  return best
+}
+
 /** Span of ASR word timestamps near a cue (for the "use word timing to fix start/end" option). */
 export function wordsSpan(words: any[], seg: { start: number; end: number }, margin = 150): { start: number; end: number } | null {
   const ws = (words || []).filter((w) => {

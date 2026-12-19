@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { splitSegmentText, mergeSegments, findCueAt, similarity, normView, cueView, zoomView, syncBoundTimes, wordsSpan } from './ops'
+import { splitSegmentText, mergeSegments, findCueAt, similarity, normView, cueView, zoomView, syncBoundTimes, wordsSpan, snapTime } from './ops'
 
 declare global {
   interface Window {
@@ -90,6 +90,7 @@ export default function App() {
   const [qaRes, setQaRes] = useState<any | null>(null)
   const [patchInfo, setPatchInfo] = useState<any | null>(null)
   const [abRes, setAbRes] = useState<any | null>(null)
+  const [autoSaved, setAutoSaved] = useState(false)
   const [history, setHistory] = useState<Project[]>([])
   const [hip, setHip] = useState(-1)
   const [proxy, setProxy] = useState<string | null>(null)
@@ -107,6 +108,7 @@ export default function App() {
   const pendingSeekRef = useRef<number | null>(null)
   const stopAtRef = useRef<number | null>(null)
   const viewRef = useRef<{ s: number; e: number } | null>(null)
+  const updateSegRef = useRef<(id: string, patch: Partial<Seg>) => void>(() => {})
   const selectedRef = useRef<string[]>([])
 
   useEffect(() => { projectRef.current = project }, [project])
@@ -119,7 +121,11 @@ export default function App() {
   useEffect(() => { modeRef.current = { peaks, project, activeTrack, view, selected } }, [peaks, project, activeTrack, view, selected])
 
   useEffect(() => {
-    window.bsub.paths().then((p: any) => { pathsRef.current = p })
+    window.bsub.paths().then((p: any) => {
+      pathsRef.current = p
+      const ap = (p.userData || p.temp || 'C:/Windows/Temp') + '/autosave.bsub.json'
+      window.bsub.readFile(ap).then((r: any) => { if (r.ok && r.text && r.text.length > 50) setAutoSaved(true) }).catch(() => {})
+    })
     ;(window as any).__bsub = { state: () => ({ project: projectRef.current, selected: selectedRef.current, view: viewRef.current }) }
   }, [])
 
@@ -129,6 +135,18 @@ export default function App() {
       setRecModels((d.recommend || []).map((m: any) => m.model).filter(Boolean))
     }).catch(() => {})
   }, [lang])
+
+  // autosave (debounced): recoverable after a crash; see restoreAutosave()
+  const autoTimer = useRef<any>(null)
+  const autosavePath = () => ((pathsRef.current?.userData || pathsRef.current?.temp || 'C:/Windows/Temp') + '/autosave.bsub.json')
+  useEffect(() => {
+    if (!project) return
+    if (autoTimer.current) clearTimeout(autoTimer.current)
+    autoTimer.current = setTimeout(() => {
+      window.bsub.writeFile(autosavePath(), JSON.stringify(project)).then(() => setAutoSaved(true)).catch(() => {})
+    }, 2500)
+    return () => { if (autoTimer.current) clearTimeout(autoTimer.current) }
+  }, [project])
 
   const mainTrack = useMemo(() => project?.tracks.find((t) => t.role === 'main') || project?.tracks[0], [project])
   const track = useMemo(() => project?.tracks.find((t) => t.id === activeTrack) || mainTrack, [project, activeTrack, mainTrack])
@@ -266,7 +284,12 @@ export default function App() {
       let mainLang = lang
       let extLang = lang === 'ja' ? 'zh' : 'ja'
       if (role === 'secondary') {
-        extSegs = isBilingual ? all.filter((e) => e.style === '日文') : dialogue
+        extSegs = isBilingual
+          ? all.filter((e) => e.style === '日文')
+          : dialogue.map((e: any) => {
+              const raw = all.find((x: any) => x.start === e.start && x.end === e.end)
+              return { ...e, origText: raw?.text ?? e.text }
+            })
         extLang = isBilingual ? 'ja' : (lang === 'ja' ? 'ja' : lang)
       } else if (isBilingual) {
         mainSegs = all.filter((e) => e.style === '中文')
@@ -276,7 +299,7 @@ export default function App() {
       } else {
         mainSegs = dialogue
       }
-      const toSegs = (arr: any[], prefix: string) => arr.map((e, i) => ({ id: `${prefix}-${PAD(i + 1, 4)}`, start: e.start, end: e.end, text: e.text }))
+      const toSegs = (arr: any[], prefix: string) => arr.map((e, i) => ({ id: `${prefix}-${PAD(i + 1, 4)}`, start: e.start, end: e.end, text: e.text, orig: e.origText ?? e.text }))
       let needAlign = false
       setProject((prev) => {
         const base: Project = prev || { version: 1, media: { path: '', duration: 0 }, tracks: [], bindings: [], asr: {}, overrides: [] }
@@ -343,6 +366,17 @@ export default function App() {
       }
     } catch (e: any) { setErr(String(e)) }
   }, [autoProxy])
+
+  const restoreAutosave = useCallback(async () => {
+    try {
+      const r = await window.bsub.readFile(autosavePath())
+      if (!r.ok) throw new Error(r.error)
+      const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-restore.json'
+      await window.bsub.writeFile(tmp, r.text)
+      await openProjectPath(tmp)
+      setBusy('已恢复自动保存的工程')
+    } catch (e: any) { setErr(String(e)) }
+  }, [openProjectPath])
 
   const openProject = useCallback(async () => {
     const p = await window.bsub.openProject()
@@ -724,6 +758,14 @@ export default function App() {
       const r = c.getBoundingClientRect()
       const frac = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width))
       const v = viewRef.current || { s: 0, e: dur }
+      if (ev.shiftKey || ev.deltaX) {
+        // Shift + wheel (or horizontal wheel) = pan the view
+        const d = ev.deltaY || ev.deltaX
+        const span = v.e - v.s
+        const ns = Math.max(0, Math.min(dur - span, v.s + Math.sign(d) * span * 0.15))
+        setView({ s: ns, e: ns + span })
+        return
+      }
       const factor = Math.exp(Math.sign(ev.deltaY) * Math.min(240, Math.abs(ev.deltaY)) * 0.0022)
       const nv = zoomView(v, frac, factor, dur)
       setView(nv.e - nv.s >= dur - 1 ? null : nv)
@@ -763,6 +805,22 @@ export default function App() {
     raf = requestAnimationFrame(loop)
     return () => cancelAnimationFrame(raf)
   }, [draw])
+
+  const snapCandidate = useCallback((ms: number, excludeSegId: string): number => {
+    const pr = projectRef.current
+    if (!pr) return ms
+    const dur = pr.media?.duration || 0
+    const v = viewRef.current || { s: 0, e: dur }
+    const span = Math.max(1, v.e - v.s)
+    const w = canvasRef.current?.clientWidth || 1
+    const tol = (span / w) * 8
+    const tr = pr.tracks.find((t) => t.id === activeTrackRef.current) || pr.tracks[0]
+    const cands: number[] = [curRef.current]
+    for (const s of tr?.segments || []) if (s.id !== excludeSegId) { cands.push(s.start); cands.push(s.end) }
+    const snapped = snapTime(ms, cands, tol)
+    if (snapped === ms) return Math.round(ms / 10) * 10
+    return snapped
+  }, [])
 
   const dragEdgeTo = useCallback((segId: string, edge: 'start' | 'end', ms: number) => {
     setProject((prev) => {
@@ -807,9 +865,10 @@ export default function App() {
     const single = sel.length === 1 ? tr?.segments.find((s) => s.id === sel[0]) : null
     if (single && (e.button === 0 || e.button === 2)) {
       const edge: 'start' | 'end' = e.button === 2 ? 'end' : 'start'
+      const msn = snapCandidate(ms, single.id)
       dragRef.current = { segId: single.id, edge }
-      dragEdgeTo(single.id, edge, ms)
-      seek(ms)
+      dragEdgeTo(single.id, edge, msn)
+      seek(msn)
       e.preventDefault()
       return
     }
@@ -827,7 +886,8 @@ export default function App() {
       const r = c.getBoundingClientRect()
       const v = viewRef.current || { s: 0, e: dur }
       const span = Math.max(1, v.e - v.s)
-      const ms = Math.round(v.s + Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * span)
+      let ms = Math.round(v.s + Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * span)
+      ms = snapCandidate(ms, dragRef.current.segId)
       const { segId, edge } = dragRef.current
       dragEdgeTo(segId, edge, ms)
     }
@@ -839,7 +899,7 @@ export default function App() {
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
     return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp) }
-  }, [pushHistory, dragEdgeTo])
+  }, [pushHistory, dragEdgeTo, snapCandidate])
 
   const togglePlay = useCallback(() => {
     const v = videoRef.current
@@ -889,10 +949,41 @@ export default function App() {
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected() }
       else if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomBy(0.5) }
       else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomBy(2) }
+      else if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault()
+        const sel = selectedRef.current
+        if (sel.length !== 1) return
+        const pr = projectRef.current
+        const tr = pr?.tracks.find((t) => t.id === activeTrackRef.current) || pr?.tracks?.[0]
+        const s = tr?.segments.find((x: any) => x.id === sel[0])
+        if (!s) return
+        const d = e.key === 'ArrowRight' ? 10 : -10
+        if (e.shiftKey) updateSegRef.current(s.id, { end: Math.max(s.start + 20, s.end + d) })
+        else updateSegRef.current(s.id, { start: Math.max(0, Math.min(s.end - 20, s.start + d)) })
+      }
+      else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+        e.preventDefault()
+        const pr = projectRef.current
+        const tr = pr?.tracks.find((t) => t.id === activeTrackRef.current) || pr?.tracks?.[0]
+        const list = tr?.segments || []
+        if (!list.length) return
+        const sel = selectedRef.current
+        const base = sel.length ? list.findIndex((s: any) => s.id === sel[sel.length - 1]) : -1
+        let idx = base >= 0 ? base + (e.key === 'ArrowDown' ? 1 : -1) : -1
+        if (base < 0) {
+          idx = list.findIndex((s: any) => s.start >= curRef.current)
+          if (idx < 0) idx = list.length - 1
+          if (e.key === 'ArrowUp') idx = Math.max(0, idx - 1)
+        }
+        if (idx >= 0 && idx < list.length) {
+          const sg = list[idx]
+          setSelected([sg.id]); seek(sg.start); focusCue(sg)
+        }
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [togglePlay, undo, redo, splitAtPlayhead, mergeSelected, deleteSelected, zoomBy])
+  }, [togglePlay, undo, redo, splitAtPlayhead, mergeSelected, deleteSelected, zoomBy, focusCue])
 
   useEffect(() => {
     const onFocusIn = (ev: FocusEvent) => {
@@ -936,6 +1027,7 @@ export default function App() {
       if (patch.start !== undefined || patch.end !== undefined) syncBoundTimes(p, t.id, s.id, oldStart, oldEnd)
     }, snap)
   }
+  useEffect(() => { updateSegRef.current = updateSeg })
 
   const addSeg = () => {
     if (!project) return
@@ -962,6 +1054,7 @@ export default function App() {
         <button onClick={importSecondary} disabled={!project} title="把外语（OCR 源/外字幕）导入副轨，然后可对齐">导入副字幕</button>
         <button onClick={runAlign} disabled={!project || !(project.tracks?.some((t) => t.role === 'secondary' && t.segments?.length))} title="把副轨按主轨时间轴对齐、切分（GANGSTA 规则）">双语对齐</button>
         <button onClick={openProject}>打开工程</button>
+        {autoSaved && <button onClick={restoreAutosave} title="恢复上一次自动保存的工程（每 2.5 秒静默存一次）">恢复自动保存</button>}
         <button onClick={saveProject} disabled={!project}>保存工程</button>
         <button onClick={() => doExport('srt')} disabled={!track || !segs.length}>导出 SRT</button>
         <button onClick={() => doExport('ass')} disabled={!track || !segs.length}>导出 ASS</button>
@@ -1148,6 +1241,13 @@ export default function App() {
                   <span className="new">{c.new}</span>
                 </div>
               ))}
+              {(patchInfo.skipped || []).slice(0, 20).map((s: any, i: number) => (
+                <div className="rrow" key={'sk' + i}>
+                  <span className="tag">{fmt(s.start)}</span>
+                  <span className="old" style={{ color: '#e0b36a' }}>跳过·原文件已改：{s.file}</span>
+                  <span className="new">导入时：{s.orig}</span>
+                </div>
+              ))}
             </div>
           )}
 
@@ -1214,6 +1314,7 @@ export default function App() {
           <button onClick={() => setView(null)} title="显示整段音频">全览</button>
           <button onClick={() => { const sg = segs.find((s) => selected.includes(s.id)) || activeSeg; if (sg) { focusCue(sg); seek(sg.start) } }} title="把视窗缩到所选句">定位所选</button>
           <span>空格 播放所选（到所选结尾自动停）· B 拆分 · C 合并 · Del 删除 · Ctrl+Z/Y 撤销 · Ctrl/Shift 多选</span>
+          <span>↑↓ 换句 · Alt+←→ 微调 start 10ms（+Shift 改 end）· Shift+滚轮 平移</span>
         </div>
         <canvas ref={canvasRef} className="wave" onMouseDown={onCanvasDown} onContextMenu={(e) => e.preventDefault()} />
       </div>

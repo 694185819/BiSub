@@ -17,10 +17,13 @@ from .timeutil import to_ms
 
 TAG = re.compile(r"\{[^}]*\}")
 LEAD_TAG = re.compile(r"^((?:\{[^}]*\})+)")
+ELL = re.compile(r"\.{3,}|…+|･{2,}|・{2,}|‥+|。{2,}")
 
 
 def _plain(raw):
-    return TAG.sub("", raw).replace("\\N", " ").replace("\\n", " ").strip()
+    t = TAG.sub("", raw).replace("\\N", " ").replace("\\n", " ")
+    t = ELL.sub("⋯", t)
+    return re.sub(r"\s+", " ", t).strip()
 
 
 def apply(target, project, track_id="main", style=None, write=False, backup_dir=None):
