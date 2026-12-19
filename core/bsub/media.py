@@ -161,6 +161,42 @@ def vocals_window(media, audio_track=0, start_ms=0, end_ms=None, sr=16000, model
     return out
 
 
+def spectrogram(media, audio_track=0, start_ms=0, end_ms=None, cols=720, bands=48):
+    """Low-res log-frequency spectrogram for the UI (dB-normalised 0..99 per cell).
+
+    Returns {"cols", "bands", "data": data[col][band]} with band 0 = lowest frequency.
+    """
+    wav = ensure_wav(media, audio_track)
+    pcm, sr = read_wav(wav)
+    a = max(0, int(start_ms * sr / 1000.0))
+    b = min(len(pcm), int(end_ms * sr / 1000.0)) if end_ms else len(pcm)
+    chunk = pcm[a:b]
+    if len(chunk) < 512:
+        return {"cols": 0, "bands": bands, "data": []}
+    n_fft = 1024 if sr >= 16000 else 512
+    padn = n_fft // 2
+    padded = np.concatenate([np.zeros(padn, dtype=np.float32), chunk, np.zeros(padn, dtype=np.float32)])
+    centers = ((np.arange(cols) + 0.5) / cols * len(chunk)).astype(np.int64)
+    idx = centers[:, None] + np.arange(n_fft)[None, :]
+    frames = padded[idx]
+    win = np.hanning(n_fft).astype(np.float32)
+    spec = np.abs(np.fft.rfft(frames * win, axis=1))
+    freqs = np.fft.rfftfreq(n_fft, 1.0 / sr)
+    hi = min(sr / 2.0 * 0.95, 7500.0)
+    edges = np.geomspace(50.0, hi, bands + 1)
+    out = np.zeros((cols, bands), dtype=np.float32)
+    for k in range(bands):
+        m = (freqs >= edges[k]) & (freqs < edges[k + 1])
+        if not m.any():
+            m = np.zeros(len(freqs), dtype=bool)
+            m[int(np.argmin(np.abs(freqs - 0.5 * (edges[k] + edges[k + 1]))))] = True
+        out[:, k] = spec[:, m].max(axis=1)
+    db = 20 * np.log10(out + 1e-5)
+    top = float(np.percentile(db, 99.5)) if db.size else 0.0
+    db = np.clip((db - (top - 55.0)) / 55.0, 0.0, 1.0)
+    return {"cols": int(cols), "bands": int(bands), "data": np.round(db * 99).astype(np.uint8).tolist()}
+
+
 def peaks(media, audio_track=0, hz=20):
     """Compute waveform peaks at `hz` buckets per second: list of floats in [0,1]."""
     wav = ensure_wav(media, audio_track)

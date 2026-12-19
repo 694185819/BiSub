@@ -117,7 +117,7 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' } })
   win.webContents.once('did-finish-load', () => {
     const payload = { media: argValue('--open'), sub: argValue('--sub'), project: argValue('--project'),
-      bilingual: argValue('--bilingual') === '1', at: argValue('--seek') }
+      bilingual: argValue('--bilingual') === '1', at: argValue('--seek'), spec: argValue('--spec') === '1' }
     if (payload.media || payload.sub || payload.project) {
       setTimeout(() => win.webContents.send('open-path', payload), 400)
     }

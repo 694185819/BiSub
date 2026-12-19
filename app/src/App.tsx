@@ -83,6 +83,8 @@ export default function App() {
   const [fixTimes, setFixTimes] = useState(false)
   const [bilingualView, setBilingualView] = useState(false)
   const [view, setView] = useState<{ s: number; e: number } | null>(null)
+  const [specMode, setSpecMode] = useState(false)
+  const [specData, setSpecData] = useState<any | null>(null)
   const [hotwords, setHotwords] = useState('コルシカ,ウォリック,トワイライツ,ノーマル,タグ付き')
   const [models, setModels] = useState<any[]>([])
   const [recModels, setRecModels] = useState<string[]>([])
@@ -100,7 +102,8 @@ export default function App() {
   const curRef = useRef(0)
   const selAnchor = useRef<string | null>(null)
   const pathsRef = useRef<any>(null)
-  const modeRef = useRef({ peaks: null as any, project: null as any, activeTrack: 'main', view: null as any, selected: [] as string[] })
+  const modeRef = useRef({ peaks: null as any, project: null as any, activeTrack: 'main', view: null as any, selected: [] as string[], spec: null as any, specMode: false })
+  const specCacheRef = useRef<{ ref: any; canvas: HTMLCanvasElement } | null>(null)
   const projectRef = useRef<Project | null>(null)
   const dragRef = useRef<{ segId: string; edge: 'start' | 'end' } | null>(null)
   const activeTrackRef = useRef('main')
@@ -118,7 +121,7 @@ export default function App() {
 
   useEffect(() => { playingRef.current = playing }, [playing])
   useEffect(() => { curRef.current = currentMs }, [currentMs])
-  useEffect(() => { modeRef.current = { peaks, project, activeTrack, view, selected } }, [peaks, project, activeTrack, view, selected])
+  useEffect(() => { modeRef.current = { peaks, project, activeTrack, view, selected, spec: specData, specMode } }, [peaks, project, activeTrack, view, selected, specData, specMode])
 
   useEffect(() => {
     window.bsub.paths().then((p: any) => {
@@ -390,6 +393,7 @@ export default function App() {
         if (payload?.project) await openProjectPath(payload.project)
         if (payload?.sub) await importSubtitlePath(payload.sub)
         if (payload?.bilingual) setBilingualView(true)
+        if (payload?.spec) setSpecMode(true)
         if (payload?.at) {
           const ms = Number(payload.at)
           pendingSeekRef.current = ms
@@ -712,20 +716,49 @@ export default function App() {
       ctx.fillText(lab, x + 4, 3)
     }
 
-    // waveform: max of the peak buckets covered by each pixel
-    const n = pk.peaks.length
     const top = rulerH
     const inner = h - rulerH - 28
-    const mid = top + inner / 2
-    const bhMax = inner / 2 * 0.92
-    ctx.fillStyle = '#4a7ec7'
-    for (let x = 0; x < w; x++) {
-      const t0 = v.s + (x / w) * span, t1 = v.s + ((x + 1) / w) * span
-      const i0 = Math.floor((t0 / dur) * n), i1 = Math.max(i0 + 1, Math.floor((t1 / dur) * n))
-      let m = 0
-      for (let i = Math.max(0, i0); i < i1 && i < n; i++) { if (pk.peaks[i] > m) m = pk.peaks[i] }
-      const bh = Math.max(1, m * bhMax)
-      ctx.fillRect(x, mid - bh, 1, bh * 2)
+    const sp = mk.specMode ? mk.spec : null
+    const useSpec = !!(sp && sp.cols && Math.abs((sp.s || 0) - v.s) < 1 && Math.abs((sp.e || 0) - v.e) < 1)
+    if (useSpec) {
+      // spectrogram heatmap (cached offscreen image per data object)
+      if (!specCacheRef.current || specCacheRef.current.ref !== sp) {
+        const oc = document.createElement('canvas')
+        oc.width = sp.cols; oc.height = sp.bands
+        const octx = oc.getContext('2d')!
+        const im = octx.createImageData(sp.cols, sp.bands)
+        for (let ci = 0; ci < sp.cols; ci++) {
+          const col = sp.data[ci]
+          for (let bi = 0; bi < sp.bands; bi++) {
+            const val = col[bi] / 99
+            const row = sp.bands - 1 - bi
+            const p = (row * sp.cols + ci) * 4
+            let r, g, b
+            if (val < 0.33) { const k = val / 0.33; r = 20 + 70 * k; g = 10 + 30 * k; b = 40 + 120 * k }
+            else if (val < 0.66) { const k = (val - 0.33) / 0.33; r = 90 + 130 * k; g = 40 + 90 * k; b = 160 - 80 * k }
+            else { const k = (val - 0.66) / 0.34; r = 220 + 35 * k; g = 130 + 110 * k; b = 80 + 120 * k }
+            im.data[p] = r; im.data[p + 1] = g; im.data[p + 2] = b; im.data[p + 3] = 255
+          }
+        }
+        octx.putImageData(im, 0, 0)
+        specCacheRef.current = { ref: sp, canvas: oc }
+      }
+      ctx.imageSmoothingEnabled = true
+      ctx.drawImage(specCacheRef.current.canvas, 0, top, w, inner)
+    } else {
+      // waveform: max of the peak buckets covered by each pixel
+      const n = pk.peaks.length
+      const mid = top + inner / 2
+      const bhMax = inner / 2 * 0.92
+      ctx.fillStyle = '#4a7ec7'
+      for (let x = 0; x < w; x++) {
+        const t0 = v.s + (x / w) * span, t1 = v.s + ((x + 1) / w) * span
+        const i0 = Math.floor((t0 / dur) * n), i1 = Math.max(i0 + 1, Math.floor((t1 / dur) * n))
+        let m = 0
+        for (let i = Math.max(0, i0); i < i1 && i < n; i++) { if (pk.peaks[i] > m) m = pk.peaks[i] }
+        const bh = Math.max(1, m * bhMax)
+        ctx.fillRect(x, mid - bh, 1, bh * 2)
+      }
     }
 
     // two-lane cue blocks: main (top lane) + secondary (lower lane); active track brighter
@@ -761,7 +794,7 @@ export default function App() {
     return () => window.removeEventListener('resize', onResize)
   }, [model, draw])
 
-  useEffect(() => { draw() }, [peaks, project, activeTrack, currentMs, view, selected, draw])
+  useEffect(() => { draw() }, [peaks, project, activeTrack, currentMs, view, selected, specData, specMode, draw])
 
   const focusCue = useCallback((seg: { start: number; end: number }) => {
     const dur = projectRef.current?.media?.duration || 0
@@ -803,6 +836,23 @@ export default function App() {
     c.addEventListener('wheel', onWheel, { passive: false })
     return () => c.removeEventListener('wheel', onWheel)
   }, [])
+
+  // spectrogram data for the visible view (fetched on demand, debounced)
+  useEffect(() => {
+    if (!specMode || !media?.path) return
+    const dur = project?.media?.duration || media.duration || 0
+    const v = view || { s: 0, e: dur }
+    if (v.e <= v.s) return
+    let cancelled = false
+    const cols = Math.max(240, Math.min(900, Math.round(canvasRef.current?.clientWidth || 1200)))
+    const tm = setTimeout(async () => {
+      try {
+        const d = await core('spectro', media.path, '--track', String(media.audioTrack || 0), '--start', String(Math.round(v.s)), '--end', String(Math.round(v.e)), '--cols', String(cols))
+        if (!cancelled) setSpecData({ ...d, s: v.s, e: v.e })
+      } catch (e) { /* ignore */ }
+    }, 200)
+    return () => { cancelled = true; clearTimeout(tm) }
+  }, [specMode, view, media, project?.media?.duration])
 
   useEffect(() => {
     let raf = 0
@@ -1348,6 +1398,7 @@ export default function App() {
           <button onClick={() => zoomBy(2)} title="缩小">缩小 −</button>
           <button onClick={() => setView(null)} title="显示整段音频">全览</button>
           <button onClick={() => { const sg = segs.find((s) => selected.includes(s.id)) || activeSeg; if (sg) { focusCue(sg); seek(sg.start) } }} title="把视窗缩到所选句">定位所选</button>
+          <button onClick={() => setSpecMode((v) => !v)} title="切换 波形 / 频谱（辅音、气声看频谱更清楚）">{specMode ? '波形视图' : '频谱视图'}</button>
           <span>空格 播放所选（到所选结尾自动停）· B 拆分 · C 合并 · Del 删除 · Ctrl+Z/Y 撤销 · Ctrl/Shift 多选</span>
           <span>↑↓ 换句 · Alt+←→ 微调 start 10ms（+Shift 改 end）· Shift+滚轮 平移</span>
         </div>

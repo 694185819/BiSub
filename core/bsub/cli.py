@@ -50,6 +50,11 @@ def cmd_proxy(a):
     out({"ok": True, "proxy": p})
 
 
+def cmd_spectro(a):
+    from .media import spectrogram
+    out(spectrogram(a.media, a.track, a.start, a.end or None, a.cols, a.bands))
+
+
 def cmd_parse_sub(a):
     from .bilingual import load_foreign
     text = _read_text(a.file)
@@ -299,6 +304,10 @@ def main(argv=None):
     sp.add_argument("--hz", type=int, default=20); sp.set_defaults(fn=cmd_peaks)
     sp = sub.add_parser("proxy"); sp.add_argument("media"); sp.add_argument("--track", type=int, default=0)
     sp.add_argument("--video-track", type=int, default=0); sp.set_defaults(fn=cmd_proxy)
+    sp = sub.add_parser("spectro"); sp.add_argument("media"); sp.add_argument("--track", type=int, default=0)
+    sp.add_argument("--start", type=int, default=0); sp.add_argument("--end", type=int, default=0)
+    sp.add_argument("--cols", type=int, default=720); sp.add_argument("--bands", type=int, default=48)
+    sp.set_defaults(fn=cmd_spectro)
     sp = sub.add_parser("models"); sp.add_argument("--lang", default=""); sp.set_defaults(fn=cmd_models)
     sp = sub.add_parser("parse-sub"); sp.add_argument("file"); sp.set_defaults(fn=cmd_parse_sub)
     sp = sub.add_parser("transcribe"); sp.add_argument("media"); sp.add_argument("--track", type=int, default=0)
