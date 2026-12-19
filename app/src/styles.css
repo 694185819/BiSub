@@ -78,7 +78,10 @@ table.cues tr.sel:hover td { background: #30558a; }
 .ttext { width: 100%; background: transparent; border: 1px solid transparent; color: var(--text); font-size: 13px; padding: 3px 4px; border-radius: 4px; }
 .ttext:hover { border-color: var(--line); }
 .ttext:focus { border-color: var(--accent); outline: none; background: #0f1216; }
-.wavewrap { height: 176px; padding: 8px 12px 10px; background: #101317; border-top: 1px solid var(--line); }
+.wavewrap { height: auto; min-height: 176px; padding: 8px 12px 10px; background: #101317; border-top: 1px solid var(--line); }
+.specrow { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+.speclabel { color: var(--dim); font-size: 11px; width: 30px; flex: none; }
+.spectext { flex: 1; background: #0e1116; color: #f0f4f8; border: 1px solid #2a3442; border-radius: 6px; padding: 4px 8px; font-size: 14px; }
 .wavehint { color: var(--dim); font-size: 11px; margin-bottom: 4px; display: flex; gap: 6px 12px; flex-wrap: wrap; align-items: center; }
 .wavehint button { padding: 1px 7px; font-size: 11px; line-height: 1.5; }
 canvas.wave { width: 100%; height: 138px; display: block; border-radius: 6px; cursor: text; }

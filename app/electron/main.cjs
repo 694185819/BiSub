@@ -224,6 +224,23 @@ function createWindow() {
         app.quit()
       }, 6500)
     }
+    if (argValue('--selftest-undo') === '1') {
+      const wcz = win.webContents
+      const slz = (ms) => new Promise((r) => setTimeout(r, ms))
+      setTimeout(async () => {
+        try {
+          const before = await wcz.executeJavaScript("window.__bsub.state().project.tracks.find(t=>t.id==='main').segments[0].text")
+          await wcz.executeJavaScript("(() => { const inp = document.querySelector('table.cues tbody tr input.ttext'); const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set; inp.focus(); setter.call(inp, inp.value + 'X'); inp.dispatchEvent(new Event('input', { bubbles: true })); return 1 })()")
+          await slz(400)
+          const edited = await wcz.executeJavaScript("window.__bsub.state().project.tracks.find(t=>t.id==='main').segments[0].text")
+          await wcz.executeJavaScript("(() => { const inp=document.querySelector('table.cues tbody tr input.ttext'); inp.dispatchEvent(new KeyboardEvent('keydown',{key:'z',code:'KeyZ',ctrlKey:true,bubbles:true,cancelable:true})); return 1 })()")
+          await slz(400)
+          const undone = await wcz.executeJavaScript("window.__bsub.state().project.tracks.find(t=>t.id==='main').segments[0].text")
+          console.log('[selftest-undo] before=' + JSON.stringify(before) + ' edited=' + JSON.stringify(edited) + ' undone=' + JSON.stringify(undone))
+        } catch (e) { console.log('[selftest-undo] ERR ' + e) }
+        app.quit()
+      }, 6500)
+    }
     if (argValue('--selftest-qa') === '1') {
       const wcq = win.webContents
       const slq = (ms) => new Promise((r) => setTimeout(r, ms))

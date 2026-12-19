@@ -224,6 +224,20 @@ export default function App() {
     return ok >= Math.max(1, Math.floor(extTrack.segments.length * 0.8))
   }, [project, extTrack, mainTrack])
 
+  // 频谱视图上下两条文本：上面=主轨(中文)，下面=副轨(日文)；跟随选中句 / 当前句
+  const specMainSeg = useMemo(() => {
+    if (!mainTrack) return null
+    const sel = selected.filter((id) => mainTrack.segments.some((s) => s.id === id))
+    if (sel.length === 1) return mainTrack.segments.find((s) => s.id === sel[0]) || null
+    return activeMainSeg || null
+  }, [mainTrack, selected, activeMainSeg])
+  const specExtSeg = useMemo(() => {
+    if (!extTrack || !specMainSeg) return null
+    const b = (project?.bindings || []).find((x: any) => x.main === specMainSeg.id)
+    if (b?.ext) { const e = extTrack.segments.find((s) => s.id === b.ext); if (e) return e }
+    return extByStart.get(specMainSeg.start) || null
+  }, [extTrack, specMainSeg, project, extByStart])
+
   const pushHistory = useCallback((p: Project) => {
     setHistory((h) => { const nh = h.slice(0, hip + 1); nh.push(JSON.parse(JSON.stringify(p))); return nh.slice(-50) })
     setHip((i) => Math.min(i + 1, 49))
@@ -1157,6 +1171,9 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h') { e.preventDefault(); setShowReplace(true); return }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void saveProject({ as: e.shiftKey }); return }
+      // Ctrl+Z / Ctrl+Y 也作用于输入框内（否则浏览器只撤销输入框里刚敲的字，项目级撤销不生效）
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return }
       const el = e.target as HTMLElement
       const tag = el?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
@@ -1168,8 +1185,6 @@ export default function App() {
         return
       }
       if (e.code === 'Space') { e.preventDefault(); togglePlay() }
-      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo() }
-      else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo() }
       else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); splitAtPlayhead() }
       else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'c') { e.preventDefault(); mergeSelected() }
       else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); togglePending() }
@@ -1613,7 +1628,19 @@ export default function App() {
           <span>空格 播放所选（到所选结尾自动停）· B 拆分 · C 合并 · Del 删除 · Ctrl+Z/Y 撤销 · Ctrl/Shift 多选</span>
           <span>↑↓ 换句 · Alt+←→ 微调 start 10ms（+Shift 改 end）· Shift+滚轮 平移 · Ctrl+S 保存 · Ctrl+Shift+S 另存</span>
         </div>
+        {specMode && specMainSeg && (
+          <div className="specrow">
+            <span className="speclabel">{({ zh: '中文', ja: '日文', en: '英文', ko: '韩文' } as any)[(mainTrack?.language || '').toLowerCase()] || '主轨'}</span>
+            <SpecTextInput key={'m' + specMainSeg.id} value={specMainSeg.text} onCommit={(v) => updateSeg(specMainSeg.id, { text: v }, true, mainTrack.id)} />
+          </div>
+        )}
         <canvas ref={canvasRef} className="wave" onMouseDown={onCanvasDown} onContextMenu={(e) => e.preventDefault()} />
+        {specMode && specExtSeg && (
+          <div className="specrow">
+            <span className="speclabel">{({ zh: '中文', ja: '日文', en: '英文', ko: '韩文' } as any)[(extTrack?.language || '').toLowerCase()] || '副轨'}</span>
+            <SpecTextInput key={'e' + specExtSeg.id} value={specExtSeg.text} onCommit={(v) => updateSeg(specExtSeg.id, { text: v }, true, extTrack.id)} />
+          </div>
+        )}
       </div>
 
       {showReplace && (
@@ -1683,3 +1710,15 @@ const CueRow = React.memo(function CueRow(props: {
     </tr>
   )
 })
+
+function SpecTextInput(props: { value: string; onCommit: (v: string) => void }) {
+  const [v, setV] = useState(props.value)
+  useEffect(() => { setV(props.value) }, [props.value])
+  return (
+    <input className="spectext" value={v}
+      onChange={(e) => setV(e.target.value)}
+      onBlur={() => { if (v !== props.value) props.onCommit(v) }}
+      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+      placeholder="（空）" />
+  )
+}
