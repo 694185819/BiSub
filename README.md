@@ -185,3 +185,11 @@ python -m bsub.cli relisten proj.bsub.json --ids m-0001,m-0002 --mode range --la
 - v0.04：整体对轴（VAD 重叠打分，预览后应用）；检查加 CPS；参考 ffsubsync/alass/Subtitle Edit/stable-ts 等
 - v0.05：检查规则扩展（单行过长 >25 字 / 时长过短 <0.5s / 时长过长 >7s / 阅读速度 >20 字/秒；CLI 阈值可调）；
   查找替换（Ctrl+H / 「替换」按钮，支持正则，全部替换当前轨）
+
+## GitHub 发布 / 下载
+
+- 仓库：https://github.com/694185819/BiSub
+- 最新发布（v0.11 build 2）：https://github.com/694185819/BiSub/releases/latest
+- 完整包 zip：https://github.com/694185819/BiSub/releases/download/v0.11-build2/BiSub-0.11-win-x64.zip
+- 在线更新 feed：https://github.com/694185819/BiSub/releases/latest/download/latest.json
+- 把 feed 写进 `%APPDATA%\bisub\update-config.json`：`{"feed":"https://github.com/694185819/BiSub/releases/latest/download/latest.json"}`
