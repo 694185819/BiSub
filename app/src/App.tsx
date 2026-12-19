@@ -1923,14 +1923,16 @@ function SelEditor(props: {
     <div className="editbox">
       <div className="edithead">
         <span className="editno">#{props.idx + 1}</span>
-        <span className="dim">{props.trackLabel}</span>
         <input className="tin edit-time" value={st} onChange={(e) => setSt(e.target.value)} onBlur={() => props.onChangeStart(st)} onKeyDown={(e) => enter(e, () => props.onChangeStart(st))} title="开始时间" />
         <span className="dim">→</span>
         <input className="tin edit-time" value={en} onChange={(e) => setEn(e.target.value)} onBlur={() => props.onChangeEnd(en)} onKeyDown={(e) => enter(e, () => props.onChangeEnd(en))} title="结束时间" />
         <span className="dim">{((seg.end - seg.start) / 1000).toFixed(2)}s</span>
         <span className="dim" style={{ marginLeft: 'auto' }}>Enter=下一句 · Shift+Enter=上一句 · Esc=退出输入</span>
       </div>
-      <input className="edittext" value={text} onChange={(e) => { setText(e.target.value); props.onChangeText(e.target.value) }} onKeyDown={(e) => enter(e)} placeholder="（空）在此编辑本句文本" />
+      <div className="editrow">
+        <span className="editlab">{props.trackLabel}</span>
+        <input className="edittext" value={text} onChange={(e) => { setText(e.target.value); props.onChangeText(e.target.value) }} onKeyDown={(e) => enter(e)} placeholder="（空）在此编辑本句文本" />
+      </div>
       {(props.secondShow ?? !!props.secondSeg) && (
         <div className="editrow">
           <span className="editlab">{props.secondLabel || '副轨'}</span>
