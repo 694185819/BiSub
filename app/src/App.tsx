@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { splitSegmentText, mergeSegments, findCueAt, similarity, normView, cueView, zoomView } from './ops'
+import { splitSegmentText, mergeSegments, findCueAt, similarity, normView, cueView, zoomView, syncBoundTimes, wordsSpan } from './ops'
 
 declare global {
   interface Window {
@@ -80,11 +80,13 @@ export default function App() {
   const [lang, setLang] = useState('ja')
   const [recipe, setRecipe] = useState('raw')
   const [onlyDiff, setOnlyDiff] = useState(true)
+  const [fixTimes, setFixTimes] = useState(false)
   const [bilingualView, setBilingualView] = useState(false)
   const [view, setView] = useState<{ s: number; e: number } | null>(null)
   const [hotwords, setHotwords] = useState('コルシカ,ウォリック,トワイライツ,ノーマル,タグ付き')
   const [models, setModels] = useState<any[]>([])
   const [relisten, setRelisten] = useState<{ results: any[] } | null>(null)
+  const [qaRes, setQaRes] = useState<any[] | null>(null)
   const [history, setHistory] = useState<Project[]>([])
   const [hip, setHip] = useState(-1)
   const [proxy, setProxy] = useState<string | null>(null)
@@ -116,6 +118,7 @@ export default function App() {
   useEffect(() => {
     window.bsub.paths().then((p: any) => { pathsRef.current = p })
     core('models', '--lang', 'ja').then((d) => setModels(d.models || [])).catch(() => {})
+    ;(window as any).__bsub = { state: () => ({ project: projectRef.current, selected: selectedRef.current, view: viewRef.current }) }
   }, [])
 
   const mainTrack = useMemo(() => project?.tracks.find((t) => t.role === 'main') || project?.tracks[0], [project])
@@ -403,6 +406,20 @@ export default function App() {
     } catch (e: any) { setErr(String(e)) } finally { setBusy('') }
   }, [project, selected, lang, model, hotwords, recipe])
 
+  const runQa = useCallback(async () => {
+    const pr = projectRef.current
+    if (!pr) return
+    setBusy('检查中…'); setErr('')
+    try {
+      const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-qa.json'
+      await window.bsub.writeFile(tmp, JSON.stringify(pr))
+      const r = await window.bsub.runCore(['qa', tmp, '--track', activeTrack])
+      if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
+      setQaRes(r.json.structural || [])
+      setBusy('检查完成：' + ((r.json.structural || []).length) + ' 条问题')
+    } catch (e: any) { setErr(String(e)); setBusy('') }
+  }, [activeTrack])
+
   const applyRelisten = useCallback((res: any, all: boolean) => {
     mutate((p) => {
       const t = p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
@@ -410,11 +427,22 @@ export default function App() {
       for (const r of relisten?.results || []) {
         if (!all && r.id !== res.id) continue
         const s = t.segments.find((x) => x.id === r.id)
-        if (s && r.newText) { s.text = r.newText; if (r.words?.length) s.words = r.words }
+        if (s && r.newText) {
+          s.text = r.newText
+          if (r.words?.length) s.words = r.words
+          if (fixTimes) {
+            const sp = wordsSpan(r.words, s)
+            if (sp) {
+              const os = s.start, oe = s.end
+              s.start = sp.start; s.end = sp.end
+              syncBoundTimes(p, t.id, s.id, os, oe)
+            }
+          }
+        }
       }
     })
     if (all) setRelisten(null)
-  }, [mutate, relisten, activeTrack])
+  }, [mutate, relisten, activeTrack, fixTimes])
 
   const genId = useCallback((segsArr: Seg[], prefix: string) => {
     let n = 1
@@ -440,6 +468,25 @@ export default function App() {
       tr2.segments.splice(i, 1,
         { id: s.id, start: s.start, end: Math.round(t), text: a },
         { id: newId, start: Math.round(t), end: s.end, text: b })
+      // split the bound cue on the other track too (same text ratio)
+      const bd = (p.bindings || []).find((x: any) => x.main === s.id || x.ext === s.id)
+      if (bd) {
+        const otherId = bd.main === s.id ? bd.ext : bd.main
+        for (const tt of p.tracks) {
+          if (tt.id === tr2.id) continue
+          const k = tt.segments.findIndex((x: any) => x.id === otherId)
+          if (k < 0) continue
+          const es = tt.segments[k]
+          const [ea, eb] = splitSegmentText(es.text || '', ratio)
+          const eNewId = genId(tt.segments, tt.id === 'main' ? 'm' : 'e')
+          tt.segments.splice(k, 1,
+            { ...es, start: s.start, end: Math.round(t), text: ea },
+            { id: eNewId, start: Math.round(t), end: s.end, text: eb })
+          if (bd.main === s.id) p.bindings.push({ main: newId, ext: eNewId })
+          else p.bindings.push({ main: eNewId, ext: newId })
+          break
+        }
+      }
     })
     setBusy('已拆分')
   }, [project, activeTrack, mutate, genId])
@@ -453,6 +500,31 @@ export default function App() {
       const ids = new Set(picked.map((s) => s.id))
       const kept = mergeSegments(picked)
       tr.segments = [...tr.segments.filter((s) => !ids.has(s.id)), kept].sort((a, b) => a.start - b.start)
+      // merge the bound cues on the other track as well, then re-bind
+      const partnerIds = new Set<string>()
+      for (const b of p.bindings || []) {
+        if (ids.has(b.main)) partnerIds.add(b.ext)
+        if (ids.has(b.ext)) partnerIds.add(b.main)
+      }
+      if (partnerIds.size) {
+        let keptPartnerId: string | null = null
+        for (const tt of p.tracks) {
+          if (tt.id === tr.id) continue
+          const ps = tt.segments.filter((x: any) => partnerIds.has(x.id)).sort((a: any, b: any) => a.start - b.start)
+          if (!ps.length) continue
+          const mp = mergeSegments(ps)
+          mp.start = kept.start
+          mp.end = kept.end
+          keptPartnerId = mp.id
+          tt.segments = [...tt.segments.filter((x: any) => !partnerIds.has(x.id)), mp].sort((a: any, b: any) => a.start - b.start)
+          break
+        }
+        p.bindings = (p.bindings || []).filter((b: any) => !ids.has(b.main) && !ids.has(b.ext) && !partnerIds.has(b.main) && !partnerIds.has(b.ext))
+        if (keptPartnerId) {
+          if (tr.role === 'main') p.bindings.push({ main: kept.id, ext: keptPartnerId })
+          else p.bindings.push({ main: keptPartnerId, ext: kept.id })
+        }
+      }
     })
     setSelected([])
     setBusy('已合并')
@@ -629,8 +701,10 @@ export default function App() {
       const tr = next.tracks.find((t) => t.id === activeTrackRef.current) || next.tracks[0]
       const s = tr?.segments.find((x) => x.id === segId)
       if (s) {
+        const oldStart = s.start, oldEnd = s.end
         if (edge === 'start') s.start = Math.min(ms, s.end - 20)
         else s.end = Math.max(ms, s.start + 20)
+        syncBoundTimes(next, tr.id, segId, oldStart, oldEnd)
       }
       return next
     })
@@ -787,7 +861,9 @@ export default function App() {
           ovs.push({ track: t.id, start: s.start, old: s.text, new: patch.text })
         }
       }
+      const oldStart = s.start, oldEnd = s.end
       Object.assign(s, patch)
+      if (patch.start !== undefined || patch.end !== undefined) syncBoundTimes(p, t.id, s.id, oldStart, oldEnd)
     }, snap)
   }
 
@@ -896,6 +972,7 @@ export default function App() {
             <button onClick={undo} disabled={hip <= 0}>撤销</button>
             <button onClick={redo} disabled={hip >= history.length - 1}>重做</button>
             <button onClick={() => setBilingualView((v) => !v)} disabled={!extTrack} title="主轨/副轨并排编辑">{bilingualView ? '单轨视图' : '双语双列'}</button>
+            <button onClick={runQa} disabled={!project} title="结构检查：空文本 / 重叠 / 重复文字 / 时长<=0">检查</button>
           </div>
 
           <div className="list">
@@ -957,6 +1034,22 @@ export default function App() {
             )}
           </div>
 
+          {qaRes && (
+            <div className="relisten">
+              <h3>结构检查（{qaRes.length} 条问题）
+                <button style={{ marginLeft: 10 }} onClick={() => setQaRes(null)}>关闭</button>
+              </h3>
+              {qaRes.length === 0 && <div style={{ color: 'var(--dim)' }}>没有发现问题。</div>}
+              {qaRes.map((f: any) => (
+                <div className="rrow" key={f.id} style={{ cursor: 'pointer' }} onClick={() => { setSelected([f.id]); seek(f.start) }}>
+                  <span className="tag">{f.id} · {fmt(f.start)}</span>
+                  <span className="old">{f.text}</span>
+                  <span className="new" style={{ color: '#e0b36a' }}>{f.issues.join(' / ')}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
           {relisten && (() => {
             const rows = relisten.results.map((r) => {
               const seg = segs.find((s) => s.id === r.id)
@@ -972,6 +1065,9 @@ export default function App() {
                 <h3>重听结果（{rows.length}，差异 {nDiff}）
                   <label style={{ fontSize: 12, marginLeft: 10, color: 'var(--dim)', fontWeight: 400 }}>
                     <input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} /> 只看差异(&lt;80%)
+                  </label>
+                  <label style={{ fontSize: 12, marginLeft: 10, color: 'var(--dim)', fontWeight: 400 }} title="采用时用识别到的词级时间码修正该条起止（联动副轨）">
+                    <input type="checkbox" checked={fixTimes} onChange={(e) => setFixTimes(e.target.checked)} /> 按词级时间码修正起止
                   </label>
                 </h3>
                 {shown.length === 0 && <div style={{ color: 'var(--dim)' }}>所选范围与识别结果基本一致。</div>}

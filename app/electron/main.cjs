@@ -95,7 +95,8 @@ function createWindow() {
             const hint = document.querySelector('.wavehint');
             return { start: ins[0] ? ins[0].value : null, end: ins[1] ? ins[1].value : null,
                      hint: hint ? hint.innerText.slice(0, 90) : null, paused: v ? v.paused : null,
-                     t: v ? Math.round(v.currentTime * 1000) : null, sel: document.querySelectorAll('tr.sel').length }
+                     t: v ? Math.round(v.currentTime * 1000) : null, sel: document.querySelectorAll('tr.sel').length,
+                     ext0: (() => { try { const st = window.__bsub && window.__bsub.state(); if (!st || !st.project) return null; const e = st.project.tracks.find((t) => t.role === 'secondary'); return e && e.segments[0] ? [e.segments[0].start, e.segments[0].end] : null } catch (er) { return 'err' } })() }
           })()`)
           console.log('[selftest] ' + label + ' ' + JSON.stringify(r))
           return r
@@ -139,6 +140,10 @@ function createWindow() {
           await read('after-space')
           await sleep(2800)
           await read('after-space-auto-stop')
+          await wc.executeJavaScript('(() => { const b = [...document.querySelectorAll("button")].find((x) => x.textContent === "检查"); if (b) b.click(); return !!b })()')
+          await sleep(1500)
+          const qp = await wc.executeJavaScript('(() => { const h = document.querySelector(".relisten h3"); return h ? h.innerText : null })()')
+          console.log('[selftest] qa-panel ' + JSON.stringify(qp))
         } catch (e) { console.log('[selftest] ERR ' + (e && e.stack || e)) }
         app.quit()
       }, parseInt(argValue('--selftest-delay') || '6500', 10))

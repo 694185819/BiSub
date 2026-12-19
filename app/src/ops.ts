@@ -69,6 +69,42 @@ export function zoomView(v: { s: number; e: number }, frac: number, factor: numb
   return { s: ns, e: ns + span }
 }
 
+/** Mirror a changed cue's start/end onto its bound cue in the other language track (bindings),
+ *  and onto annotation cues that used to share the same times. Mutates `p`, returns updates count. */
+export function syncBoundTimes(p: any, trackId: string, segId: string, oldStart: number, oldEnd: number): number {
+  const t0 = (p.tracks || []).find((t: any) => t.id === trackId)
+  const s = t0?.segments?.find((x: any) => x.id === segId)
+  if (!s) return 0
+  const otherIds = new Set<string>()
+  for (const b of p.bindings || []) {
+    if (b.main === segId) otherIds.add(b.ext)
+    if (b.ext === segId) otherIds.add(b.main)
+  }
+  let n = 0
+  for (const t of p.tracks || []) {
+    if (t.id === trackId) continue
+    for (const o of t.segments || []) {
+      if (otherIds.has(o.id)) { o.start = s.start; o.end = s.end; n++ }
+      else if (t.role === 'annotation' && o.start === oldStart && o.end === oldEnd) { o.start = s.start; o.end = s.end; n++ }
+    }
+  }
+  return n
+}
+
+/** Span of ASR word timestamps near a cue (for the "use word timing to fix start/end" option). */
+export function wordsSpan(words: any[], seg: { start: number; end: number }, margin = 150): { start: number; end: number } | null {
+  const ws = (words || []).filter((w) => {
+    if (typeof w.s !== 'number' || typeof w.e !== 'number') return false
+    const mid = (w.s + w.e) / 2
+    return mid >= seg.start - margin && mid <= seg.end + margin
+  })
+  if (!ws.length) return null
+  const a = Math.max(0, Math.round(Math.min(...ws.map((w) => w.s))))
+  const b = Math.round(Math.max(...ws.map((w) => w.e)))
+  if (b <= a) return null
+  return { start: a, end: b }
+}
+
 const PUNCT = /[\s、。！？!?…‥・—ー~～「」『』（）()"♪,.';:※⋯\u3000]/g
 export function normText(s: string): string {
   return (s || '').replace(PUNCT, '')
