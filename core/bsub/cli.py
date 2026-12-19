@@ -173,6 +173,14 @@ def cmd_patch(a):
     out({"ok": True, "target": a.target, **res})
 
 
+def cmd_writeback(a):
+    from .patch import writeback_template
+    proj = projmod.load(a.project)
+    res = writeback_template(a.target, proj, track_id=a.track, write=a.write,
+                             backup_dir=a.backup_dir or None)
+    out({"ok": True, "target": a.target, **res})
+
+
 def cmd_export(a):
     proj = projmod.load(a.project)
     main = projmod.track(proj, "main")
@@ -357,6 +365,10 @@ def main(argv=None):
     sp.add_argument("--track", default="main"); sp.add_argument("--style", default="")
     sp.add_argument("--write", action="store_true"); sp.add_argument("--backup-dir", default="")
     sp.set_defaults(fn=cmd_patch)
+    sp = sub.add_parser("writeback"); sp.add_argument("target"); sp.add_argument("--project", required=True)
+    sp.add_argument("--track", default="main"); sp.add_argument("--write", action="store_true")
+    sp.add_argument("--backup-dir", default="")
+    sp.set_defaults(fn=cmd_writeback)
     sp = sub.add_parser("export"); sp.add_argument("project"); sp.add_argument("--format", default="ass", choices=["ass", "srt"])
     sp.add_argument("--out", required=True); sp.add_argument("--secondary", default="")
     sp.add_argument("--title", default="BiSub"); sp.set_defaults(fn=cmd_export)

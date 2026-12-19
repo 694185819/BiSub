@@ -18,6 +18,25 @@ type Project = {
   overrides?: any[]
 }
 
+// 按字幕文本猜语言（导入时用；不再拿 UI 的 ASR 语言当主轨语言 → 中文字幕曾被标成 ja）
+function guessLangFromSegs(arr: any[]): string {
+  let kana = 0, han = 0, hangul = 0, latin = 0
+  for (const s of (arr || []).slice(0, 800)) {
+    for (const ch of String(s.text || '')) {
+      const c = ch.codePointAt(0) || 0
+      if (c >= 0x3040 && c <= 0x30ff) kana++
+      else if (c >= 0x4e00 && c <= 0x9fff) han++
+      else if (c >= 0xac00 && c <= 0xd7a3) hangul++
+      else if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) latin++
+    }
+  }
+  if (hangul > 0 && hangul >= Math.max(kana, han, latin) * 0.5) return 'ko'
+  if (kana > 0 && kana * 2 >= han) return 'ja'
+  if (han > 0) return 'zh'
+  if (latin > 0) return 'en'
+  return ''
+}
+
 const PAD = (n: number, w = 2) => String(n).padStart(w, '0')
 function fmt(ms: number) {
   ms = Math.max(0, Math.round(ms || 0))
@@ -335,8 +354,9 @@ export default function App() {
       const isBilingual = res.format === 'ass' && res.styles?.includes('中文') && res.styles?.includes('日文')
       let mainSegs: any[] = []
       let extSegs: any[] = []
-      let mainLang = lang
-      let extLang = lang === 'ja' ? 'zh' : 'ja'
+      const guessLang = guessLangFromSegs(dialogue) || guessLangFromSegs(all) || ''
+      let mainLang = guessLang || lang
+      let extLang = guessLang || (lang === 'ja' ? 'zh' : 'ja')
       if (role === 'secondary') {
         extSegs = isBilingual
           ? all.filter((e) => e.style === '日文')
@@ -344,7 +364,7 @@ export default function App() {
               const raw = all.find((x: any) => x.start === e.start && x.end === e.end)
               return { ...e, origText: raw?.text ?? e.text }
             })
-        extLang = isBilingual ? 'ja' : (lang === 'ja' ? 'ja' : lang)
+        extLang = isBilingual ? 'ja' : (guessLangFromSegs(extSegs) || (lang === 'ja' ? 'ja' : lang))
       } else if (isBilingual) {
         mainSegs = all.filter((e) => e.style === '中文')
         extSegs = all.filter((e) => e.style === '日文')
@@ -463,12 +483,32 @@ export default function App() {
     })
   }, [openMediaPath, openProjectPath, importSubtitlePath])
 
+  // 模板回写：以原 ASS 文件为模板 → 按 orig 文本/时间匹配每一行 → 只改时间+文本，保留每条样式/标签
+  const writeBackTemplate = useCallback(async (target: string): Promise<any | null> => {
+    const pr = projectRef.current
+    if (!pr) return null
+    try {
+      const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-writeback.json'
+      await window.bsub.writeFile(tmp, JSON.stringify(pr))
+      const r = await window.bsub.runCore(['writeback', target, '--project', tmp, '--track', activeTrackRef.current || 'main', '--write'])
+      if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
+      return r.json
+    } catch (e: any) { setErr(String(e)); return null }
+  }, [])
+
   const writeSubTo = useCallback(async (p: string, kind: 'srt' | 'ass'): Promise<boolean> => {
     if (!project || !track) return false
     try {
       if (kind === 'srt') {
         const r = await window.bsub.writeFile(p, toSRT(track.segments))
         if (!r.ok) throw new Error(r.error)
+      } else if (track.source && /\.ass$/i.test(track.source)) {
+        // 源是 ASS：复制原文件当模板再模板回写 → 保留每行样式(opjp/opcn/…)与标签
+        const rr = await window.bsub.readFile(track.source)
+        if (!rr.ok) throw new Error(rr.error)
+        await window.bsub.writeFile(p, rr.text)
+        const wb = await writeBackTemplate(p)
+        if (!wb) throw new Error('模板回写失败')
       } else {
         const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-export.json'
         await window.bsub.writeFile(tmp, JSON.stringify(project))
@@ -480,7 +520,7 @@ export default function App() {
       }
       return true
     } catch (e: any) { setErr(String(e)); return false }
-  }, [project, track])
+  }, [project, track, writeBackTemplate])
 
   const doExport = useCallback(async (kind: 'srt' | 'ass') => {
     if (!project || !track) return
@@ -494,7 +534,7 @@ export default function App() {
     if (!project || !track) return
     const src = track.source || ''
     const base = src ? src.replace(/\.[^.]+$/, '') : (media ? media.path.replace(/\.[^.]+$/, '') : 'subtitle')
-    const p = await window.bsub.saveFile({ title: '字幕另存为', defaultPath: base + '.ass', filters: [{ name: 'ASS 字幕 (*.ass)', extensions: ['ass'] }, { name: 'SRT 字幕 (*.srt)', extensions: ['srt'] }] })
+    const p = await window.bsub.saveFile({ title: '字幕另存为', defaultPath: base + '-另存.ass', filters: [{ name: 'ASS 字幕 (*.ass)', extensions: ['ass'] }, { name: 'SRT 字幕 (*.srt)', extensions: ['srt'] }] })
     if (!p) return
     const kind: 'srt' | 'ass' = /\.srt$/i.test(p) ? 'srt' : 'ass'
     if (await writeSubTo(p, kind)) setBusy('字幕已另存为：' + p)
@@ -699,13 +739,19 @@ export default function App() {
     if (!src) { void saveSubtitleAs(); return }
     setBusy('保存字幕…'); setErr('')
     try {
-      const r = await window.bsub.readFile(src)
-      if (r.ok) await window.bsub.writeFile(src + '.bak', r.text)
       const kind: 'srt' | 'ass' = /\.srt$/i.test(src) ? 'srt' : 'ass'
-      if (await writeSubTo(src, kind)) setBusy('已保存字幕：' + src + (r.ok ? '（原文件备份：' + src + '.bak）' : ''))
-      else setBusy('')
+      if (kind === 'ass') {
+        // ASS：模板回写，保留原文件的每条样式（opjp/opcn/…）与标签；先自动备份
+        const wb = await writeBackTemplate(src)
+        if (wb) setBusy('已保存字幕（保留原样式）：' + src + (wb.backup ? '（备份：' + wb.backup + '）' : '') + (wb.changed ? ' · 改 ' + wb.changed.length + ' 行' : ' · 无改动'))
+      } else {
+        const r = await window.bsub.readFile(src)
+        if (r.ok) await window.bsub.writeFile(src + '.bak', r.text)
+        if (await writeSubTo(src, kind)) setBusy('已保存字幕：' + src + (r.ok ? '（原文件备份：' + src + '.bak）' : ''))
+        else setBusy('')
+      }
     } catch (e: any) { setErr(String(e)); setBusy('') }
-  }, [activeTrack, writeSubTo, saveSubtitleAs])
+  }, [activeTrack, writeSubTo, saveSubtitleAs, writeBackTemplate])
 
   const applyRelisten = useCallback((res: any, all: boolean) => {
     mutate((p) => {
@@ -987,6 +1033,13 @@ export default function App() {
     if (!nx) return
     setSelected([nx.id]); seek(nx.start); focusCue(nx)
   }, [seek, focusCue])
+
+  const setTrackLang = useCallback((l: string) => {
+    mutate((p) => {
+      const t = p.tracks.find((x: any) => x.id === activeTrackRef.current) || p.tracks[0]
+      if (t) t.language = l
+    })
+  }, [mutate])
 
   const zoomBy = useCallback((factor: number) => {
     const dur = projectRef.current?.media?.duration || 0
@@ -1517,6 +1570,11 @@ export default function App() {
                 {project?.tracks.map((t) => <option key={t.id} value={t.id}>{t.name || t.role}（{t.language}，{t.segments.length} 条）</option>)}
               </select>
             ) : <span style={{ color: 'var(--dim)' }}>主轨</span>}
+            {hasTracks && (
+              <select value={track?.language || 'zh'} onChange={(e) => setTrackLang(e.target.value)} title="当前轨语言（用于导出样式名 / ASR 目标轨判断）；导入时已按字幕文本自动判定">
+                {['zh', 'ja', 'en', 'ko'].map((l) => <option key={l} value={l}>{l}</option>)}
+              </select>
+            )}
             <span className="count">{segs.length} 条 · 已选 {selected.length}</span>
             <span className="spacer" />
             <button onClick={addSeg} disabled={!project}>＋ 新增一行</button>
