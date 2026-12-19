@@ -463,15 +463,12 @@ export default function App() {
     })
   }, [openMediaPath, openProjectPath, importSubtitlePath])
 
-  const doExport = useCallback(async (kind: 'srt' | 'ass') => {
-    if (!project || !track) return
-    const p = await window.bsub.saveFile({ title: '导出 ' + kind.toUpperCase(), defaultPath: (media ? media.path.replace(/\.[^.]+$/, '') : 'subtitle') + (kind === 'srt' ? '.srt' : '.ass'), filters: [{ name: kind.toUpperCase(), extensions: [kind] }] })
-    if (!p) return
+  const writeSubTo = useCallback(async (p: string, kind: 'srt' | 'ass'): Promise<boolean> => {
+    if (!project || !track) return false
     try {
       if (kind === 'srt') {
         const r = await window.bsub.writeFile(p, toSRT(track.segments))
-        if (r.ok) setBusy('已导出：' + p)
-        else setErr(r.error)
+        if (!r.ok) throw new Error(r.error)
       } else {
         const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-export.json'
         await window.bsub.writeFile(tmp, JSON.stringify(project))
@@ -480,10 +477,28 @@ export default function App() {
         if (sec) cargs.push('--secondary', sec)
         const r = await window.bsub.runCore(cargs)
         if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
-        setBusy('已导出：' + p)
       }
-    } catch (e: any) { setErr(String(e)) }
-  }, [project, track, media])
+      return true
+    } catch (e: any) { setErr(String(e)); return false }
+  }, [project, track])
+
+  const doExport = useCallback(async (kind: 'srt' | 'ass') => {
+    if (!project || !track) return
+    const p = await window.bsub.saveFile({ title: '导出 ' + kind.toUpperCase(), defaultPath: (media ? media.path.replace(/\.[^.]+$/, '') : 'subtitle') + (kind === 'srt' ? '.srt' : '.ass'), filters: [{ name: kind.toUpperCase(), extensions: [kind] }] })
+    if (!p) return
+    if (await writeSubTo(p, kind)) setBusy('已导出：' + p)
+  }, [project, track, media, writeSubTo])
+
+  // 字幕另存为：一个对话框，按扩展名决定格式（.ass / .srt）
+  const saveSubtitleAs = useCallback(async () => {
+    if (!project || !track) return
+    const src = track.source || ''
+    const base = src ? src.replace(/\.[^.]+$/, '') : (media ? media.path.replace(/\.[^.]+$/, '') : 'subtitle')
+    const p = await window.bsub.saveFile({ title: '字幕另存为', defaultPath: base + '.ass', filters: [{ name: 'ASS 字幕 (*.ass)', extensions: ['ass'] }, { name: 'SRT 字幕 (*.srt)', extensions: ['srt'] }] })
+    if (!p) return
+    const kind: 'srt' | 'ass' = /\.srt$/i.test(p) ? 'srt' : 'ass'
+    if (await writeSubTo(p, kind)) setBusy('字幕已另存为：' + p)
+  }, [project, track, media, writeSubTo])
 
   const runASR = useCallback(async () => {
     if (!media) return
@@ -674,6 +689,23 @@ export default function App() {
       else setPatchInfo({ ...r.json, style })
     } catch (e: any) { setErr(String(e)); setBusy('') }
   }, [activeTrack])
+
+  // 保存字幕：写回当前轨的源字幕文件（按源文件扩展名；先备份原文件成 .bak）；没有源文件 → 弹字幕另存为
+  const saveSubtitle = useCallback(async () => {
+    const pr = projectRef.current
+    if (!pr) return
+    const tr = pr.tracks.find((t) => t.id === activeTrack) || pr.tracks[0]
+    const src = tr?.source
+    if (!src) { void saveSubtitleAs(); return }
+    setBusy('保存字幕…'); setErr('')
+    try {
+      const r = await window.bsub.readFile(src)
+      if (r.ok) await window.bsub.writeFile(src + '.bak', r.text)
+      const kind: 'srt' | 'ass' = /\.srt$/i.test(src) ? 'srt' : 'ass'
+      if (await writeSubTo(src, kind)) setBusy('已保存字幕：' + src + (r.ok ? '（原文件备份：' + src + '.bak）' : ''))
+      else setBusy('')
+    } catch (e: any) { setErr(String(e)); setBusy('') }
+  }, [activeTrack, writeSubTo, saveSubtitleAs])
 
   const applyRelisten = useCallback((res: any, all: boolean) => {
     mutate((p) => {
@@ -1337,9 +1369,9 @@ export default function App() {
         <button onClick={openProject}>打开工程</button>
         {autoSaved && <button onClick={restoreAutosave} title="恢复上一次自动保存的工程（每 2.5 秒静默存一次）">恢复自动保存</button>}
         <button onClick={() => saveProject()} disabled={!project} title="保存工程（Ctrl+S）；Ctrl+Shift+S 另存为">保存工程</button>
-        <button onClick={() => doExport('srt')} disabled={!track || !segs.length}>导出 SRT</button>
-        <button onClick={() => doExport('ass')} disabled={!track || !segs.length}>导出 ASS</button>
-        <button onClick={() => runPatch(false)} disabled={!project || !track?.source} title="把当前轨的文本按行回写到导入时的 ASS（先预览，确认后自动备份）">回写原ASS</button>
+        <button onClick={() => { void saveSubtitle() }} disabled={!track || !segs.length} title="保存字幕到当前轨的源字幕文件（按扩展名，原文件先备份成 .bak）；无源文件 → 弹「字幕另存为…」。要保留原 ASS 的样式请用「回写原ASS(样式)」">保存字幕</button>
+        <button onClick={() => { void saveSubtitleAs() }} disabled={!track || !segs.length} title="字幕另存为…：按扩展名选择 ASS / SRT">字幕另存为…</button>
+        <button onClick={() => runPatch(false)} disabled={!project || !track?.source} title="把当前轨的文本按行回写到导入时的 ASS（保留原样式；先预览，确认后自动备份）">回写原ASS(样式)</button>
         <span className="spacer" />
         <select value={lang} onChange={(e) => setLang(e.target.value)} title="识别语言">
           {['ja', 'zh', 'en', 'ko'].map((l) => <option key={l} value={l}>{l}</option>)}
@@ -1428,12 +1460,30 @@ export default function App() {
                 {selected.length > 1 ? `已选 ${selected.length} 条` : '未选行'} — 在下方字幕列表点选一行 → 在这里编辑文本 / 时间（Enter 下一句 · Shift+Enter 上一句）
               </div>
             )
+            const bd = (project?.bindings || []).find((x: any) => x.main === sg.id || x.ext === sg.id)
+            let pair: any = null
+            if (bd) {
+              const oid = bd.main === sg.id ? bd.ext : bd.main
+              for (const tt of project?.tracks || []) {
+                const ss = (tt.segments || []).find((x: any) => x.id === oid)
+                if (ss) { pair = { tr: tt, seg: ss }; break }
+              }
+            }
+            if (!pair) {
+              const otherRole = track?.role === 'main' ? 'secondary' : track?.role === 'secondary' ? 'main' : null
+              const ot = otherRole ? project?.tracks.find((t: any) => t.role === otherRole) : null
+              const os = (ot?.segments || []).find((x: any) => x.start === sg.start)
+              if (ot && os) pair = { tr: ot, seg: os }
+            }
             return (
               <SelEditor key={sg.id} seg={sg} idx={si} trackLabel={`${track?.name || track?.role || ''}（${track?.language || ''}）`}
                 onChangeText={(v: string) => updateSeg(sg.id, { text: v })}
                 onChangeStart={(v: string) => { const ms = parseTime(v); if (ms !== null) updateSeg(sg.id, { start: Math.min(ms, sg.end - 1) }) }}
                 onChangeEnd={(v: string) => { const ms = parseTime(v); if (ms !== null) updateSeg(sg.id, { end: Math.max(ms, sg.start + 1) }) }}
-                onStep={stepSelected} />
+                onStep={stepSelected}
+                secondSeg={pair?.seg || null}
+                secondLabel={pair ? `${pair.tr.name || pair.tr.role || ''}（${pair.tr.language || ''}）` : ''}
+                onSecondText={(v: string) => { if (pair) updateSeg(pair.seg.id, { text: v }, true, pair.tr.id) }} />
             )
           })()}
         </div>
@@ -1712,14 +1762,17 @@ function SelEditor(props: {
   seg: Seg; idx: number; trackLabel: string
   onChangeText: (v: string) => void; onChangeStart: (v: string) => void; onChangeEnd: (v: string) => void
   onStep: (dir: number) => void
+  secondSeg?: any | null; secondLabel?: string; onSecondText?: (v: string) => void
 }) {
   const { seg } = props
   const [text, setText] = useState(seg.text)
   const [st, setSt] = useState(fmtShort(seg.start))
   const [en, setEn] = useState(fmtShort(seg.end))
+  const [text2, setText2] = useState(props.secondSeg?.text || '')
   useEffect(() => { setText(seg.text) }, [seg.text])
   useEffect(() => { setSt(fmtShort(seg.start)) }, [seg.start])
   useEffect(() => { setEn(fmtShort(seg.end)) }, [seg.end])
+  useEffect(() => { setText2(props.secondSeg?.text || '') }, [props.secondSeg?.id, props.secondSeg?.text])
   const enter = (e: React.KeyboardEvent<HTMLInputElement>, commit?: () => void) => {
     if (e.key === 'Enter') { e.preventDefault(); if (commit) commit(); props.onStep(e.shiftKey ? -1 : 1) }
     else if (e.key === 'Escape') (e.target as HTMLInputElement).blur()
@@ -1736,6 +1789,12 @@ function SelEditor(props: {
         <span className="dim" style={{ marginLeft: 'auto' }}>Enter=下一句 · Shift+Enter=上一句 · Esc=退出输入</span>
       </div>
       <input className="edittext" value={text} onChange={(e) => { setText(e.target.value); props.onChangeText(e.target.value) }} onKeyDown={(e) => enter(e)} placeholder="（空）在此编辑本句文本" />
+      {props.secondSeg && (
+        <div className="editrow">
+          <span className="editlab">{props.secondLabel || '副轨'}</span>
+          <input className="edittext" value={text2} onChange={(e) => { setText2(e.target.value); props.onSecondText?.(e.target.value) }} onKeyDown={(e) => enter(e)} placeholder="（空）副轨文本" />
+        </div>
+      )}
     </div>
   )
 }
