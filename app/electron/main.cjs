@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, Menu, desktopCapturer } = require('electron')
+﻿const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, Menu, desktopCapturer } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { Readable } = require('node:stream')
@@ -228,6 +228,49 @@ function createWindow() {
         app.quit()
       }, 6500)
     }
+    if (argValue('--selftest-addsec') === '1') {
+      const wca = win.webContents
+      const sla = (ms) => new Promise((r) => setTimeout(r, ms))
+      setTimeout(async () => {
+        try {
+          const r0 = await wca.executeJavaScript("(() => { const trs=[...document.querySelectorAll('table.cues tbody tr')]; const tr=trs.find(x=>[...x.querySelectorAll('input.ttext')].some(i=>i.value.trim()==='做了？')); if(!tr) return {found:false}; tr.querySelector('td').click(); const inp=tr.querySelectorAll('input.ttext')[1]; return {found:true, secDisabled: inp? inp.disabled : null, ph: inp? inp.placeholder : null} })()")
+          await sla(500)
+          const r1 = await wca.executeJavaScript("(() => { const ii=[...document.querySelectorAll('input.edittext')]; const st=window.__bsub.state(); return {n:ii.length, vals:ii.map(x=>x.value), ph:ii.map(x=>x.placeholder), sel:st.selected} })()")
+          console.log('[selftest-addsec] selected ' + JSON.stringify(r0) + ' editbox=' + JSON.stringify(r1))
+          await wca.executeJavaScript("(() => { const ii=[...document.querySelectorAll('input.edittext')]; const i=ii[1]; if(!i) return 0; const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; setter.call(i,'テストです'); i.dispatchEvent(new Event('input',{bubbles:true})); return 1 })()")
+          await sla(500)
+          const r2 = await wca.executeJavaScript("(() => { const st=window.__bsub.state(); const p=st.project; const b=(p.bindings||[]).find(x=>x.main==='m-0426'); const et=p.tracks.find(t=>t.role==='secondary'); const e=b?et.segments.find(x=>x.id===b.ext):null; return {bindings:p.bindings.length, ext: et.segments.length, newBinding:b||null, text:e?e.text:null, segs: p.tracks[0].segments.length} })()")
+          console.log('[selftest-addsec] afterType ' + JSON.stringify(r2))
+        } catch (e) { console.log('[selftest-addsec] ERR ' + e) }
+        app.quit()
+      }, 6500)
+    }
+    if (argValue('--selftest-type') === '1') {
+      const wct2 = win.webContents
+      const slt2 = (ms) => new Promise((r) => setTimeout(r, ms))
+      setTimeout(async () => {
+        try {
+          const info = await wct2.executeJavaScript("(() => { const tr=document.querySelector('table.cues tbody tr'); const inp=tr.querySelectorAll('input.ttext')[0]; inp.focus(); inp.click(); return {val: inp.value, tag: document.activeElement.tagName, cls: inp.className} })()")
+          console.log('[selftest-type] focused ' + JSON.stringify(info))
+          await slt2(300)
+          wct2.sendInputEvent({ type: 'keyDown', keyCode: 'A' })
+          wct2.sendInputEvent({ type: 'char', keyCode: 'A' })
+          wct2.sendInputEvent({ type: 'keyUp', keyCode: 'A' })
+          await slt2(300)
+          const after = await wct2.executeJavaScript("(() => { const i=document.activeElement; return {val: i.value, tag: i.tagName, cls: i.className} })()")
+          console.log('[selftest-type] afterCharInList ' + JSON.stringify(after))
+          await wct2.executeJavaScript("(() => { const i=document.querySelector('input.edittext'); i.focus(); return 1 })()")
+          await slt2(200)
+          wct2.sendInputEvent({ type: 'keyDown', keyCode: 'B' })
+          wct2.sendInputEvent({ type: 'char', keyCode: 'B' })
+          wct2.sendInputEvent({ type: 'keyUp', keyCode: 'B' })
+          await slt2(300)
+          const after2 = await wct2.executeJavaScript("(() => { const i=document.activeElement; const st=window.__bsub.state(); return {val: i.value, tag: i.tagName, cls: i.className, sel: st.selected, seg0: st.project.tracks.find(t=>t.role==='main').segments[0].text} })()")
+          console.log('[selftest-type] afterCharInEdit ' + JSON.stringify(after2))
+        } catch (e) { console.log('[selftest-type] ERR ' + e) }
+        app.quit()
+      }, 6500)
+    }
     if (argValue('--selftest-editbox') === '1') {
       const wce = win.webContents
       const sle = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -235,7 +278,7 @@ function createWindow() {
         try {
           await wce.executeJavaScript("(() => { const tr=document.querySelector('table.cues tbody tr'); tr.querySelector('td').click(); return 1 })()")
           await sle(400)
-          const a = await wce.executeJavaScript("(() => { const i=document.querySelector('input.edittext'); const st=window.__bsub.state(); return i ? {val:i.value, sel:st.selected, times:[...document.querySelectorAll('input.edit-time')].map(x=>x.value)} : null })()")
+          const a = await wce.executeJavaScript("(() => { const ii=[...document.querySelectorAll('input.edittext')]; const st=window.__bsub.state(); return ii.length ? {vals: ii.map(x=>x.value), sel:st.selected, times:[...document.querySelectorAll('input.edit-time')].map(x=>x.value), lab:[...document.querySelectorAll('.editlab')].map(x=>x.textContent)} : null })()")
           console.log('[selftest-editbox] after-select ' + JSON.stringify(a))
           await wce.executeJavaScript("(() => { const i=document.querySelector('input.edittext'); i.focus(); const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; setter.call(i,'改一下'); i.dispatchEvent(new Event('input',{bubbles:true})); i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})); return 1 })()")
           await sle(500)

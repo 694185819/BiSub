@@ -738,6 +738,21 @@ export default function App() {
     return `${prefix}-${PAD(n, 4)}`
   }, [])
 
+  // 给没有副轨的主轨句创建一条副轨（同起止）并绑定：用于「双语双列」副轨空单元格直接输入 / 编辑盒副轨框
+  const addSecondaryFor = useCallback((mainSeg: any, text: string) => {
+    mutate((p) => {
+      const et2 = p.tracks.find((t: any) => t.role === 'secondary')
+      if (!et2) return
+      if ((p.bindings || []).some((b: any) => b.main === mainSeg.id)) return
+      const id = genId(et2.segments || [], 'e')
+      et2.segments.push({ id, start: mainSeg.start, end: mainSeg.end, text })
+      et2.segments.sort((a: any, b: any) => a.start - b.start)
+      if (!p.bindings) p.bindings = []
+      p.bindings.push({ main: mainSeg.id, ext: id })
+    })
+    setBusy('已新增一条副轨（同起止，已绑定）')
+  }, [mutate, genId])
+
   const splitAtPlayhead = useCallback(() => {
     if (!project) return
     const t = curRef.current
@@ -1475,6 +1490,8 @@ export default function App() {
               const os = (ot?.segments || []).find((x: any) => x.start === sg.start)
               if (ot && os) pair = { tr: ot, seg: os }
             }
+            const secTr = project?.tracks.find((t: any) => t.role === 'secondary')
+            const canAddSecond = !pair && !!secTr && track?.role === 'main'
             return (
               <SelEditor key={sg.id} seg={sg} idx={si} trackLabel={`${track?.name || track?.role || ''}（${track?.language || ''}）`}
                 onChangeText={(v: string) => updateSeg(sg.id, { text: v })}
@@ -1482,8 +1499,12 @@ export default function App() {
                 onChangeEnd={(v: string) => { const ms = parseTime(v); if (ms !== null) updateSeg(sg.id, { end: Math.max(ms, sg.start + 1) }) }}
                 onStep={stepSelected}
                 secondSeg={pair?.seg || null}
-                secondLabel={pair ? `${pair.tr.name || pair.tr.role || ''}（${pair.tr.language || ''}）` : ''}
-                onSecondText={(v: string) => { if (pair) updateSeg(pair.seg.id, { text: v }, true, pair.tr.id) }} />
+                secondShow={!!pair || canAddSecond}
+                secondLabel={pair ? `${pair.tr.name || pair.tr.role || ''}（${pair.tr.language || ''}）` : (secTr ? `${secTr.name || '副轨'}（${secTr.language || ''}）` : '')}
+                onSecondText={(v: string) => {
+                  if (pair) updateSeg(pair.seg.id, { text: v }, true, pair.tr.id)
+                  else if (canAddSecond) addSecondaryFor(sg, v)
+                }} />
             )
           })()}
         </div>
@@ -1540,7 +1561,7 @@ export default function App() {
                         <td className="tin" style={{ fontFamily: 'Consolas,monospace' }}>{fmtShort(s.start)}</td>
                         <td className="tin" style={{ fontFamily: 'Consolas,monospace' }}>{fmtShort(s.end)}</td>
                         <td><input className="ttext" key={s.id + '|' + s.text} defaultValue={s.text} onBlur={(ev) => updateSeg(s.id, { text: ev.target.value })} /></td>
-                        <td><input className="ttext" key={(e?.id || '') + '|' + (e?.text || '')} defaultValue={e?.text || ''} disabled={!e} onBlur={(ev) => { if (e) updateSeg(e.id, { text: ev.target.value }, true, extTrack.id) }} /></td>
+                        <td><input className="ttext" key={(e?.id || 'n-' + s.id) + '|' + (e?.text || '')} defaultValue={e?.text || ''} placeholder={e ? '' : '（空）输入文字 → 新建副轨'} onBlur={(ev) => { if (e) updateSeg(e.id, { text: ev.target.value }, true, extTrack.id); else if (ev.target.value.trim()) addSecondaryFor(s, ev.target.value) }} /></td>
                         <td><button style={{ padding: '2px 6px' }} onClick={(ev) => { ev.stopPropagation(); seek(s.start) }} title="跳到本句">▶</button></td>
                       </tr>
                     )
@@ -1762,7 +1783,7 @@ function SelEditor(props: {
   seg: Seg; idx: number; trackLabel: string
   onChangeText: (v: string) => void; onChangeStart: (v: string) => void; onChangeEnd: (v: string) => void
   onStep: (dir: number) => void
-  secondSeg?: any | null; secondLabel?: string; onSecondText?: (v: string) => void
+  secondSeg?: any | null; secondLabel?: string; onSecondText?: (v: string) => void; secondShow?: boolean
 }) {
   const { seg } = props
   const [text, setText] = useState(seg.text)
@@ -1789,10 +1810,10 @@ function SelEditor(props: {
         <span className="dim" style={{ marginLeft: 'auto' }}>Enter=下一句 · Shift+Enter=上一句 · Esc=退出输入</span>
       </div>
       <input className="edittext" value={text} onChange={(e) => { setText(e.target.value); props.onChangeText(e.target.value) }} onKeyDown={(e) => enter(e)} placeholder="（空）在此编辑本句文本" />
-      {props.secondSeg && (
+      {(props.secondShow ?? !!props.secondSeg) && (
         <div className="editrow">
           <span className="editlab">{props.secondLabel || '副轨'}</span>
-          <input className="edittext" value={text2} onChange={(e) => { setText2(e.target.value); props.onSecondText?.(e.target.value) }} onKeyDown={(e) => enter(e)} placeholder="（空）副轨文本" />
+          <input className="edittext" value={text2} onChange={(e) => { setText2(e.target.value); props.onSecondText?.(e.target.value) }} onKeyDown={(e) => enter(e)} placeholder={props.secondSeg ? '（空）副轨文本' : '（空）输入文字 → 新建副轨并绑定'} />
         </div>
       )}
     </div>
