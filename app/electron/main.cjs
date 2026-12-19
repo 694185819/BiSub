@@ -224,6 +224,31 @@ function createWindow() {
         app.quit()
       }, 6500)
     }
+    if (argValue('--selftest-replace') === '1') {
+      const wcr = win.webContents
+      const sleep3 = (ms) => new Promise((r) => setTimeout(r, ms))
+      setTimeout(async () => {
+        try {
+          await wcr.executeJavaScript('(() => { const b=[...document.querySelectorAll("button")].find(x=>x.textContent==="替换"); if(b) b.click(); return !!b })()')
+          await sleep3(400)
+          await wcr.executeJavaScript(`(() => {
+            const ins = [...document.querySelectorAll('input[placeholder]')]
+            const set = (el, v) => { const d = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value'); d.set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })) }
+            const fi = ins.find(x => x.placeholder.includes('查找')); const ri = ins.find(x => x.placeholder.includes('替换为'))
+            if (fi && ri) { set(fi, '你'); set(ri, '您') }
+            return !!fi
+          })()`)
+          await sleep3(300)
+          await wcr.executeJavaScript('(() => { const b=[...document.querySelectorAll("button")].find(x=>x.textContent==="全部替换"); if(b) b.click(); return !!b })()')
+          await sleep3(800)
+          const msg = await wcr.executeJavaScript('document.body.innerText.match(/替换了\\s*\\d+\\s*条/)?.[0] || null')
+          console.log('[selftest-replace] msg=' + JSON.stringify(msg))
+          const left = await wcr.executeJavaScript('window.__bsub.state().project.tracks.find(t=>t.id==="main").segments.filter(s=>s.text.includes("你")).length')
+          console.log('[selftest-replace] remaining 你=' + left)
+        } catch (e) { console.log('[selftest-replace] ERR ' + e) }
+        app.quit()
+      }, 7000)
+    }
     if (argValue('--selftest-update') === '1') {
       const wcu = win.webContents
       const sleep2 = (ms) => new Promise((r) => setTimeout(r, ms))

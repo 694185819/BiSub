@@ -111,7 +111,8 @@ def cmd_qa(a):
     if t is None:
         raise SystemExit("track not found")
     segs = t["segments"]
-    result = {"track": t["id"], "structural": qamod.structural(segs)}
+    result = {"track": t["id"], "structural": qamod.structural(
+        segs, cps=a.cps, maxchars=a.maxchars, minms=a.minms, maxms=a.maxms)}
     if a.ids:
         want = set(x.strip() for x in a.ids.split(",") if x.strip())
         segs = [s for s in segs if s["id"] in want]
@@ -337,6 +338,8 @@ def main(argv=None):
     sp.add_argument("--asr", action="store_true"); sp.add_argument("--ids", default="")
     sp.add_argument("--model", default="large-v3"); sp.add_argument("--lang", default="")
     sp.add_argument("--sim", type=float, default=0.6); sp.add_argument("--recipe", default="raw")
+    sp.add_argument("--cps", type=float, default=20); sp.add_argument("--maxchars", type=int, default=25)
+    sp.add_argument("--minms", type=int, default=500); sp.add_argument("--maxms", type=int, default=7000)
     sp.set_defaults(fn=cmd_qa)
     sp = sub.add_parser("compare"); sp.add_argument("project"); sp.add_argument("--ids", required=True)
     sp.add_argument("--recipes", default="raw,loudnorm"); sp.add_argument("--mode", default="per-cue", choices=["per-cue", "range"])

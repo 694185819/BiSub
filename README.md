@@ -179,3 +179,9 @@ python -m bsub.cli relisten proj.bsub.json --ids m-0001,m-0002 --mode range --la
 - [ffsubsync](https://github.com/smacke/ffsubsync) / [alass](https://github.com/kaegi/alass)：VAD/字幕交叉相关找整体偏移、分段对齐 → 借鉴做「整体对轴」
 - [stable-ts](https://github.com/jianfch/stable-ts) / [sub-align](https://pypi.org/project/sub-align/0.2.0/) / [aeneas](https://github.com/readbeyond/aeneas)：forced alignment（已知文本 → 词级时间）→ 对应我们已有的「按词级时间码修正起止」+「贴语音」
 - 模型参考：kotoba-whisper、anime-whisper（本机实测异常，档案标 experimental）
+
+### v0.04 / v0.05 追加
+
+- v0.04：整体对轴（VAD 重叠打分，预览后应用）；检查加 CPS；参考 ffsubsync/alass/Subtitle Edit/stable-ts 等
+- v0.05：检查规则扩展（单行过长 >25 字 / 时长过短 <0.5s / 时长过长 >7s / 阅读速度 >20 字/秒；CLI 阈值可调）；
+  查找替换（Ctrl+H / 「替换」按钮，支持正则，全部替换当前轨）

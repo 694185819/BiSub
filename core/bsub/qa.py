@@ -10,8 +10,8 @@ def norm(s):
     return PUNCT.sub("", s or "")
 
 
-def structural(segs):
-    """Offline checks: empty text, zero/negative duration, overlap with previous, duplicate text."""
+def structural(segs, cps=20, maxchars=25, minms=500, maxms=7000):
+    """Offline checks: empty text, zero/negative duration, overlap, duplicate, CPS, line length, durations."""
     flags = []
     prev = None
     for s in segs:
@@ -24,9 +24,17 @@ def structural(segs):
         if s["start"] < 0:
             issues.append("负时间")
         if t and s["end"] > s["start"]:
-            cps = len(re.sub(r"\s", "", t)) / ((s["end"] - s["start"]) / 1000.0)
-            if cps > 20:
-                issues.append("阅读速度过快 %.1f 字/秒" % cps)
+            nchar = len(re.sub(r"\s", "", t))
+            dur = s["end"] - s["start"]
+            cpsv = nchar / (dur / 1000.0)
+            if cpsv > cps:
+                issues.append("阅读速度过快 %.1f 字/秒" % cpsv)
+            if maxchars and nchar > maxchars:
+                issues.append("单行过长 %d 字" % nchar)
+            if minms and dur < minms:
+                issues.append("时长过短 %.2fs" % (dur / 1000.0))
+            if maxms and dur > maxms:
+                issues.append("时长过长 %.1fs" % (dur / 1000.0))
         if prev is not None:
             if s["start"] < prev["end"] - 1:
                 issues.append("与上一条重叠 %dms" % (prev["end"] - s["start"]))

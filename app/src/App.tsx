@@ -93,6 +93,11 @@ export default function App() {
   const [patchInfo, setPatchInfo] = useState<any | null>(null)
   const [abRes, setAbRes] = useState<any | null>(null)
   const [syncRes, setSyncRes] = useState<any | null>(null)
+  const [showReplace, setShowReplace] = useState(false)
+  const [findTxt, setFindTxt] = useState('')
+  const [replTxt, setReplTxt] = useState('')
+  const [reRegex, setReRegex] = useState(false)
+  const [replaceMsg, setReplaceMsg] = useState('')
   const [autoSaved, setAutoSaved] = useState(false)
   const [projectPath, setProjectPath] = useState<string | null>(null)
   const [appVer, setAppVer] = useState('')
@@ -1068,6 +1073,7 @@ export default function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'h') { e.preventDefault(); setShowReplace(true); return }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); void saveProject({ as: e.shiftKey }); return }
       const el = e.target as HTMLElement
       const tag = el?.tagName
@@ -1182,6 +1188,29 @@ export default function App() {
     })
     setSelected([])
   }
+
+  const replaceAll = useCallback(() => {
+    const pr = projectRef.current
+    if (!pr || !findTxt) return
+    let rx: RegExp
+    try {
+      rx = reRegex ? new RegExp(findTxt, 'g') : new RegExp(findTxt.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g')
+    } catch (e: any) { setReplaceMsg('正则错误: ' + String(e)); return }
+    const trk = pr.tracks.find((t) => t.id === activeTrack) || pr.tracks[0]
+    if (!trk) return
+    const upd: Record<string, string> = {}
+    for (const s of trk.segments) {
+      const nt = (s.text || '').replace(rx, replTxt)
+      if (nt !== s.text) upd[s.id] = nt
+    }
+    const n = Object.keys(upd).length
+    if (n) mutate((p) => {
+      const t2 = p.tracks.find((t) => t.id === trk.id) || p.tracks[0]
+      for (const s of t2.segments) if (upd[s.id] !== undefined) s.text = upd[s.id]
+    })
+    setReplaceMsg(`替换了 ${n} 条`)
+    setBusy(`替换完成：${n} 条被修改`)
+  }, [findTxt, replTxt, reRegex, activeTrack, mutate])
 
   const checkUpdateNow = useCallback(async () => {
     setBusy('检查更新…')
@@ -1306,6 +1335,7 @@ export default function App() {
             <button onClick={runSnapVoice} disabled={!project || !!busy} title="用 VAD 语音边界贴合所选句的起止（不选=整轨）">贴语音</button>
             <button onClick={runSyncOffset} disabled={!project || !!busy} title="整体对轴：找最佳整体偏移（VAD 重叠打分 ±3s，50ms 步进），预览后应用">整体对轴</button>
             <button onClick={togglePending} disabled={!selected.length} title="把所选句标为待定 / 取消（F）">待定</button>
+            <button onClick={() => { setShowReplace(true); setReplaceMsg('') }} title="查找替换当前轨（Ctrl+H）">替换</button>
           </div>
 
           <div className="list">
@@ -1497,6 +1527,24 @@ export default function App() {
         </div>
         <canvas ref={canvasRef} className="wave" onMouseDown={onCanvasDown} onContextMenu={(e) => e.preventDefault()} />
       </div>
+
+      {showReplace && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 99 }} onClick={() => setShowReplace(false)}>
+          <div style={{ background: '#1a2028', border: '1px solid #33415a', borderRadius: 10, padding: 16, width: 480, maxWidth: '90vw' }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: '0 0 10px' }}>查找替换（当前轨）</h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <input autoFocus value={findTxt} onChange={(e) => setFindTxt(e.target.value)} placeholder="查找…" style={{ padding: 6, fontSize: 13 }} />
+              <input value={replTxt} onChange={(e) => setReplTxt(e.target.value)} placeholder="替换为…" style={{ padding: 6, fontSize: 13 }} />
+              <label style={{ fontSize: 12, color: 'var(--dim)' }}><input type="checkbox" checked={reRegex} onChange={(e) => setReRegex(e.target.checked)} /> 正则（区分大小写）</label>
+            </div>
+            {replaceMsg && <div style={{ marginTop: 8, color: '#9fd39f' }}>{replaceMsg}</div>}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}>
+              <button className="primary" onClick={replaceAll} disabled={!findTxt}>全部替换</button>
+              <button onClick={() => setShowReplace(false)}>关闭</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {upd && upd.hasUpdate && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
