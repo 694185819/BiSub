@@ -10,62 +10,34 @@ from .timeutil import fmt_ass, to_ms
 
 TAG = re.compile(r"\{[^}]*\}")
 
-DEFAULT_STYLES = {
-    "main": {
-        "name": "中文",
-        "font": "FZZhunYuan-M02",
-        "size": 68,
-        "primary": "&H00FFFFFF",
-        "outline_colour": "&H00020101",
-        "back_colour": "&H00000000",
-        "bold": 0,
-        "italic": 0,
-        "underline": 0,
-        "strike": 0,
-        "scale_x": 100,
-        "scale_y": 100,
-        "spacing": 0,
-        "angle": 0,
-        "border_style": 1,
-        "outline": 3.75,
-        "shadow": 3.75,
-        "align": 2,
-        "margin_l": 100,
-        "margin_r": 100,
-        "margin_v": 60,
-        "encoding": 1,
-    },
-    "secondary": {
-        "name": "日文",
-        "font": "ＤＦ華康ゴシック体W5",
-        "size": 37,
-        "primary": "&H00FFFFFF",
-        "outline_colour": "&H00000000",
-        "back_colour": "&H00000000",
-        "bold": 0,
-        "italic": 0,
-        "underline": 0,
-        "strike": 0,
-        "scale_x": 100,
-        "scale_y": 97,
-        "spacing": 0,
-        "angle": 0,
-        "border_style": 1,
-        "outline": 2.5,
-        "shadow": 0,
-        "align": 2,
-        "margin_l": 30,
-        "margin_r": 30,
-        "margin_v": 60,
-        "encoding": 1,
-    },
-}
-
 STYLE_FIELDS = [
     "Name", "Fontname", "Fontsize", "PrimaryColour", "SecondaryColour", "OutlineColour", "BackColour",
     "Bold", "Italic", "Underline", "StrikeOut", "ScaleX", "ScaleY", "Spacing", "Angle",
     "BorderStyle", "Outline", "Shadow", "Alignment", "MarginL", "MarginR", "MarginV", "Encoding",
 ]
+
+
+def _style(name, font, size, primary, outline_colour, back_colour, scale_x=100, scale_y=100,
+           bold=0, italic=0, underline=0, strike=0, spacing=0, angle=0, border_style=1,
+           outline=2.5, shadow=0, align=2, margin_l=30, margin_r=30, margin_v=60, encoding=1):
+    return {
+        "Name": name, "Fontname": font, "Fontsize": size, "PrimaryColour": primary,
+        "SecondaryColour": "&H000000FF", "OutlineColour": outline_colour, "BackColour": back_colour,
+        "Bold": bold, "Italic": italic, "Underline": underline, "StrikeOut": strike,
+        "ScaleX": scale_x, "ScaleY": scale_y, "Spacing": spacing, "Angle": angle,
+        "BorderStyle": border_style, "Outline": outline, "Shadow": shadow, "Alignment": align,
+        "MarginL": margin_l, "MarginR": margin_r, "MarginV": margin_v, "Encoding": encoding,
+    }
+
+
+DEFAULT_STYLES = {
+    "zh": _style("中文", "FZZhunYuan-M02", 68, "&H00FFFFFF", "&H00020101", "&H00000000",
+                 outline=3.75, shadow=3.75, margin_l=100, margin_r=100),
+    "ja": _style("日文", "ＤＦ華康ゴシック体W5", 37, "&H00FFFFFF", "&H00000000", "&H00000000",
+                 scale_y=97, outline=2.5, shadow=0, margin_l=30, margin_r=30),
+    "ann": _style("发音标注", "ＤＦ隷書体", 20, "&H00FFFFFF", "&H00000000", "&H00000000",
+                  margin_l=10, margin_r=10, margin_v=30),
+}
 
 
 def parse_ass(text):
@@ -119,9 +91,24 @@ def _fmt_style(d):
     return "Style: " + ",".join(str(d.get(k, "")) for k in STYLE_FIELDS)
 
 
-def build_ass(segments_main, segments_secondary=None, styles=None, title="BiSub"):
-    """segments_*: list of {'start','end','text'} in ms. Secondary may be None."""
+def _style_for(lang, styles):
+    return styles["zh"] if (lang or "").lower().startswith("zh") else styles["ja"]
+
+
+def build_ass(segments_main, segments_secondary=None, lang_main="zh", lang_secondary="ja",
+              styles=None, title="BiSub"):
+    """Emit a bilingual ASS.
+
+    Both language tracks share the same 1920x1080 canvas and MarginV=60; in libass the first
+    drawn event sits at the bottom, so Japanese is written before Chinese at equal start times
+    (Chinese stays on top, like the GANGSTA files).
+    """
     styles = styles or DEFAULT_STYLES
+    main_style = _style_for(lang_main, styles)
+    sec_style = _style_for(lang_secondary, styles)
+    used = [main_style]
+    if sec_style["Name"] != main_style["Name"]:
+        used.append(sec_style)
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -132,20 +119,22 @@ def build_ass(segments_main, segments_secondary=None, styles=None, title="BiSub"
         "",
         "[V4+ Styles]",
         "Format: " + ", ".join(STYLE_FIELDS),
-        _fmt_style(styles["main"]),
-        _fmt_style(styles["secondary"]),
+    ]
+    for st in used:
+        lines.append(_fmt_style(st))
+    lines += [
         "",
         "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
     order = []
     for s in segments_main:
-        order.append(("main", s))
+        order.append((s, main_style))
     for s in segments_secondary or []:
-        order.append(("secondary", s))
-    order.sort(key=lambda x: (x[1]["start"], x[0]))
-    for kind, s in order:
+        order.append((s, sec_style))
+    order.sort(key=lambda x: (x[0]["start"], 0 if x[1]["Name"] == "日文" else 1))
+    for s, st in order:
         text = (s.get("text") or "").replace("\n", "\\N")
         lines.append("Dialogue: 0,%s,%s,%s,,0,0,0,,%s" % (
-            fmt_ass(s["start"]), fmt_ass(s["end"]), styles[kind]["name"], text))
+            fmt_ass(s["start"]), fmt_ass(s["end"]), st["Name"], text))
     return "\n".join(lines) + "\n"

@@ -44,6 +44,12 @@ def cmd_models(a):
     out({"models": models, "recommend": recommend(a.lang) if a.lang else None})
 
 
+def cmd_proxy(a):
+    from .media import proxy
+    p = proxy(a.media, a.track, a.video_track)
+    out({"ok": True, "proxy": p})
+
+
 def cmd_parse_sub(a):
     text = _read_text(a.file)
     ext = os.path.splitext(a.file)[1].lower()
@@ -94,11 +100,14 @@ def cmd_export(a):
         text = srtmod.emit_srt(segs)
     else:
         sec = None
+        lang_main = (main.get("language") or "zh")
+        lang_sec = "ja"
         if a.secondary:
             st = projmod.track(proj, a.secondary)
             if st:
                 sec = [{"start": s["start"], "end": s["end"], "text": s.get("text", "")} for s in st["segments"]]
-        text = assmod.build_ass(segs, sec, title=a.title)
+                lang_sec = (st.get("language") or "ja")
+        text = assmod.build_ass(segs, sec, lang_main=lang_main, lang_secondary=lang_sec, title=a.title)
     with open(a.out, "w", encoding="utf-8-sig", newline="\n") as f:
         f.write(text)
     out({"ok": True, "out": a.out})
@@ -115,6 +124,8 @@ def main(argv=None):
     sp = sub.add_parser("probe"); sp.add_argument("media"); sp.set_defaults(fn=cmd_probe)
     sp = sub.add_parser("peaks"); sp.add_argument("media"); sp.add_argument("--track", type=int, default=0)
     sp.add_argument("--hz", type=int, default=20); sp.set_defaults(fn=cmd_peaks)
+    sp = sub.add_parser("proxy"); sp.add_argument("media"); sp.add_argument("--track", type=int, default=0)
+    sp.add_argument("--video-track", type=int, default=0); sp.set_defaults(fn=cmd_proxy)
     sp = sub.add_parser("models"); sp.add_argument("--lang", default=""); sp.set_defaults(fn=cmd_models)
     sp = sub.add_parser("parse-sub"); sp.add_argument("file"); sp.set_defaults(fn=cmd_parse_sub)
     sp = sub.add_parser("transcribe"); sp.add_argument("media"); sp.add_argument("--track", type=int, default=0)

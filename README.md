@@ -23,12 +23,36 @@ I:\BiSub\
 
 - [x] M0 骨架：Electron 窗口、打开媒体、波形（peaks）、字幕列表、SRT/ASS 导入导出、工程保存、撤销重做
 - [x] M1 本地 ASR（核心）：faster-whisper 整集转写 → 带词级时间码；界面「ASR 转写整集」
-- [x] M2 选区重识别（核心 + 基本界面）：逐条重听 / 整段重听（按词级时间重新分配）；结果面板「采用 / 全部采用」
-- [ ] M2+ 重听结果差异高亮、时间轴修正开关、"待定"标记、跨条串行提示
-- [ ] M3 编辑体验：中缝拖动、拆分/合并、多行波形、双语双列与绑定
+- [x] M2 选区重识别（核心 + 界面）：逐条重听 / 整段重听（按词级时间重新分配）；结果面板「采用 / 全部采用」
+- [x] M2+ 播放代理：m2ts/mkv 自动 FFmpeg 流拷贝生成 MP4 代理（~23 秒/集）后在窗口内播放
+- [x] M3 编辑（第一版）：波形拖字幕块边缘改起止；B 在播放头拆分、C 合并、Del 删除；行内改字；撤销重做
+- [x] 双语导出：`export --format ass --secondary <副轨>` 输出 中文(68)/日文(37) 双样式 ASS（日文在前、中文在上）
+- [ ] M2++ 重听结果差异高亮、时间轴修正开关、"待定"标记、跨条串行提示
+- [ ] M3+ 多行波形、双语双列与绑定、轨道联动移动
 - [ ] M4 双语合成：中文 + 外语对齐/切分/标注抽取、就地回写、overrides 回灌
 - [ ] M5 模型档案 + 预处理链：人声分离/降噪/响度、按语言推荐、A/B 对比、本机校准
 - [ ] M6 打包：electron-builder 出安装包；Python/FFmpeg/模型按需
+
+### 模型档案实测（2026-12-19）
+
+| 模型 | 状态 | 结论 |
+|---|---|---|
+| `large-v3`（faster-whisper） | ready | GPU 正常；词级时间码；热词可用 |
+| `mobiuslabsgmbh/faster-whisper-large-v3-turbo` | ready | GPU 正常、更快；18s 样本结果接近 large-v3 |
+| `kotoba-tech/kotoba-whisper-v2.0-faster` | experimental | 本机缓存版本：VAD+词级时间戳下崩溃；最小参数输出乱码 → 暂不可用 |
+| `flyfront/anime-whisper-faster` | experimental | 本机缓存版本：CUDA 崩溃；CPU 最小参数无输出 → 暂不可用 |
+| Qwen3-ASR / SenseVoice / Paraformer / FireRed / MOSS | planned | 待接入 |
+
+> 模型档案在 `core/models/registry.json`，界面下拉与推荐都读它。
+
+### 开发/调试参数
+
+```powershell
+electron . --open <media>          # 启动时打开媒体
+electron . --sub <srt|ass>         # 启动时导入字幕
+electron . --project <*.bsub.json> # 启动时打开工程
+electron . --shot <png> --shot-delay 9000   # 自动截图后退出（窗口缩略图方式，含被遮挡窗口）
+```
 
 ## 运行（开发）
 

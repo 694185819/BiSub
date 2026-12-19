@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { splitSegmentText, mergeSegments, findCueAt } from './ops'
 
 declare global {
   interface Window {
@@ -82,6 +83,7 @@ export default function App() {
   const [relisten, setRelisten] = useState<{ results: any[] } | null>(null)
   const [history, setHistory] = useState<Project[]>([])
   const [hip, setHip] = useState(-1)
+  const [proxy, setProxy] = useState<string | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const playingRef = useRef(false)
@@ -89,6 +91,12 @@ export default function App() {
   const selAnchor = useRef<string | null>(null)
   const pathsRef = useRef<any>(null)
   const modeRef = useRef({ peaks: null as any, project: null as any, activeTrack: 'main' })
+  const projectRef = useRef<Project | null>(null)
+  const dragRef = useRef<{ segId: string; edge: 'start' | 'end' } | null>(null)
+  const activeTrackRef = useRef('main')
+
+  useEffect(() => { projectRef.current = project }, [project])
+  useEffect(() => { activeTrackRef.current = activeTrack }, [activeTrack])
 
   useEffect(() => { playingRef.current = playing }, [playing])
   useEffect(() => { curRef.current = currentMs }, [currentMs])
@@ -105,9 +113,11 @@ export default function App() {
 
   const mediaUrl = useMemo(() => {
     if (!media) return null
-    const p = media.path
+    const p = proxy || media.path
     return 'bsub-media://local/?p=' + encodeURIComponent(p)
-  }, [media])
+  }, [media, proxy])
+
+  const needsProxy = !!media && /\.(m2ts|m2t|ts|mkv|avi|mov|wmv|flv)$/i.test(media.path) && !proxy
 
   const activeSeg = useMemo(() => segs.find((s) => currentMs >= s.start && currentMs < s.end), [segs, currentMs])
 
@@ -139,9 +149,18 @@ export default function App() {
     setHip(i)
   }, [hip, history])
 
+  const autoProxy = useCallback(async (path: string, trackNo: number) => {
+    if (!/\.(m2ts|m2t|ts|mkv|avi|mov|wmv|flv)$/i.test(path)) return
+    try {
+      const r = await window.bsub.runCore(['proxy', path, '--track', String(trackNo), '--video-track', '0'])
+      if (r.ok && r.json?.proxy) setProxy(r.json.proxy)
+    } catch (e) { /* proxy failure is non-fatal */ }
+  }, [])
+
   const openMediaPath = useCallback(async (p: string, keepProject = false) => {
     setBusy('探测媒体…')
     setErr('')
+    setProxy(null)
     try {
       const pr = await core('probe', p)
       const prj: Project = keepProject && project ? project : {
@@ -155,18 +174,30 @@ export default function App() {
       setSelected([])
       setMedia({ path: p, duration: pr.duration, audioTracks: pr.audio.length, audioTrack: prj.media.audioTrack || 0 })
       setPeaks(null)
+      autoProxy(p, prj.media.audioTrack || 0)
       setBusy('分析波形…')
       core('peaks', p, '--track', String(prj.media.audioTrack || 0), '--hz', '20').then((pk) => setPeaks(pk)).catch((e) => setErr(String(e))).finally(() => setBusy(''))
     } catch (e: any) {
       setErr(String(e))
       setBusy('')
     }
-  }, [project, lang, model])
+  }, [project, lang, model, autoProxy])
 
   const openMedia = useCallback(async () => {
     const p = await window.bsub.openMedia()
     if (p) await openMediaPath(p)
   }, [openMediaPath])
+
+  const makeProxy = useCallback(async () => {
+    if (!media) return
+    setBusy('生成播放代理（FFmpeg 流拷贝，约 20–60 秒）…'); setErr('')
+    try {
+      const r = await window.bsub.runCore(['proxy', media.path, '--track', String(media.audioTrack), '--video-track', '0'])
+      if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
+      setProxy(r.json.proxy)
+      setBusy('播放代理已就绪')
+    } catch (e: any) { setErr(String(e)); setBusy('') }
+  }, [media])
 
   const importSubtitlePath = useCallback(async (p: string) => {
     if (!p) return
@@ -223,11 +254,12 @@ export default function App() {
         setBusy('探测媒体…')
         const pr = await core('probe', prj.media.path)
         setMedia({ path: prj.media.path, duration: pr.duration, audioTracks: pr.audio.length, audioTrack: prj.media.audioTrack || 0 })
+        autoProxy(prj.media.path, prj.media.audioTrack || 0)
         core('peaks', prj.media.path, '--track', String(prj.media.audioTrack || 0), '--hz', '20').then((pk) => setPeaks(pk)).catch(() => {})
         setBusy('')
       }
     } catch (e: any) { setErr(String(e)) }
-  }, [])
+  }, [autoProxy])
 
   const openProject = useCallback(async () => {
     const p = await window.bsub.openProject()
@@ -248,10 +280,22 @@ export default function App() {
     if (!project || !track) return
     const p = await window.bsub.saveFile({ title: '导出 ' + kind.toUpperCase(), defaultPath: (media ? media.path.replace(/\.[^.]+$/, '') : 'subtitle') + (kind === 'srt' ? '.srt' : '.ass'), filters: [{ name: kind.toUpperCase(), extensions: [kind] }] })
     if (!p) return
-    const text = kind === 'srt' ? toSRT(track.segments) : toASS(track.segments)
-    const r = await window.bsub.writeFile(p, text)
-    if (r.ok) setBusy('已导出：' + p)
-    else setErr(r.error)
+    try {
+      if (kind === 'srt') {
+        const r = await window.bsub.writeFile(p, toSRT(track.segments))
+        if (r.ok) setBusy('已导出：' + p)
+        else setErr(r.error)
+      } else {
+        const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-export.json'
+        await window.bsub.writeFile(tmp, JSON.stringify(project))
+        const sec = project.tracks.find((t) => t.role === 'secondary')?.id || ''
+        const cargs = ['export', tmp, '--format', 'ass', '--out', p, '--title', 'BiSub']
+        if (sec) cargs.push('--secondary', sec)
+        const r = await window.bsub.runCore(cargs)
+        if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
+        setBusy('已导出：' + p)
+      }
+    } catch (e: any) { setErr(String(e)) }
   }, [project, track, media])
 
   const runASR = useCallback(async () => {
@@ -295,6 +339,57 @@ export default function App() {
     })
     if (all) setRelisten(null)
   }, [mutate, relisten, activeTrack])
+
+  const genId = useCallback((segsArr: Seg[], prefix: string) => {
+    let n = 1
+    const ids = new Set(segsArr.map((s) => s.id))
+    while (ids.has(`${prefix}-${PAD(n, 4)}`)) n++
+    return `${prefix}-${PAD(n, 4)}`
+  }, [])
+
+  const splitAtPlayhead = useCallback(() => {
+    if (!project) return
+    const t = curRef.current
+    const tr = project.tracks.find((x) => x.id === activeTrack) || project.tracks[0]
+    const target = findCueAt(tr.segments, t)
+    if (!target) { setBusy('把播放头放在要拆分的字幕中间，再按 B'); return }
+    mutate((p) => {
+      const tr2 = p.tracks.find((x) => x.id === tr.id) || p.tracks[0]
+      const i = tr2.segments.findIndex((s) => s.id === target.id)
+      if (i < 0) return
+      const s = tr2.segments[i]
+      const ratio = Math.max(0.1, Math.min(0.9, (t - s.start) / (s.end - s.start)))
+      const [a, b] = splitSegmentText(s.text, ratio)
+      const newId = genId(tr2.segments, tr.id === 'main' ? 'm' : 'e')
+      tr2.segments.splice(i, 1,
+        { id: s.id, start: s.start, end: Math.round(t), text: a },
+        { id: newId, start: Math.round(t), end: s.end, text: b })
+    })
+    setBusy('已拆分')
+  }, [project, activeTrack, mutate, genId])
+
+  const mergeSelected = useCallback(() => {
+    if (!project || selected.length < 2) { setBusy('选中两条以上相邻字幕再按 C 合并'); return }
+    mutate((p) => {
+      const tr = p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
+      const picked = tr.segments.filter((s) => selected.includes(s.id)).sort((a, b) => a.start - b.start)
+      if (picked.length < 2) return
+      const ids = new Set(picked.map((s) => s.id))
+      const kept = mergeSegments(picked)
+      tr.segments = [...tr.segments.filter((s) => !ids.has(s.id)), kept].sort((a, b) => a.start - b.start)
+    })
+    setSelected([])
+    setBusy('已合并')
+  }, [project, selected, activeTrack, mutate])
+
+  const deleteSelected = useCallback(() => {
+    if (!selected.length) return
+    mutate((p) => {
+      const t = p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
+      t.segments = t.segments.filter((s) => !selected.includes(s.id))
+    })
+    setSelected([])
+  }, [selected, activeTrack, mutate])
 
   const seek = useCallback((ms: number) => {
     const v = videoRef.current
@@ -365,13 +460,59 @@ export default function App() {
     return () => cancelAnimationFrame(raf)
   }, [draw])
 
-  const onCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+  const onCanvasDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const c = canvasRef.current
-    const dur = project?.media?.duration || peaks?.duration || 0
-    if (!c || !dur) return
+    const pr = projectRef.current
+    if (!c || !pr) return
+    const dur = pr.media?.duration || peaks?.duration || 0
+    if (!dur) return
     const r = c.getBoundingClientRect()
-    seek(Math.max(0, Math.min(dur, ((e.clientX - r.left) / r.width) * dur)))
+    const x = e.clientX - r.left
+    const tr = pr.tracks.find((t) => t.id === activeTrackRef.current) || pr.tracks[0]
+    let best: { segId: string; edge: 'start' | 'end'; d: number } | null = null
+    for (const s of tr?.segments || []) {
+      for (const edge of ['start', 'end'] as const) {
+        const px = ((edge === 'start' ? s.start : s.end) / dur) * r.width
+        const d = Math.abs(px - x)
+        if (d <= 7 && (!best || d < best.d)) best = { segId: s.id, edge, d }
+      }
+    }
+    if (best) { dragRef.current = { segId: best.segId, edge: best.edge }; e.preventDefault(); return }
+    seek(Math.max(0, Math.min(dur, (x / r.width) * dur)))
   }
+
+  useEffect(() => {
+    const onMove = (ev: MouseEvent) => {
+      if (!dragRef.current) return
+      const c = canvasRef.current
+      const pr = projectRef.current
+      if (!c || !pr) return
+      const dur = pr.media?.duration || 0
+      if (!dur) return
+      const r = c.getBoundingClientRect()
+      const ms = Math.round(Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)) * dur)
+      const { segId, edge } = dragRef.current
+      setProject((prev) => {
+        if (!prev) return prev
+        const next: Project = JSON.parse(JSON.stringify(prev))
+        const tr = next.tracks.find((t) => t.id === activeTrackRef.current) || next.tracks[0]
+        const s = tr?.segments.find((x) => x.id === segId)
+        if (s) {
+          if (edge === 'start') s.start = Math.min(ms, s.end - 20)
+          else s.end = Math.max(ms, s.start + 20)
+        }
+        return next
+      })
+    }
+    const onUp = () => {
+      if (!dragRef.current) return
+      dragRef.current = null
+      if (projectRef.current) pushHistory(projectRef.current)
+    }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp) }
+  }, [pushHistory])
 
   const togglePlay = useCallback(() => {
     const v = videoRef.current
@@ -386,10 +527,13 @@ export default function App() {
       if (e.code === 'Space') { e.preventDefault(); togglePlay() }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo() }
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo() }
+      else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); splitAtPlayhead() }
+      else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'c') { e.preventDefault(); mergeSelected() }
+      else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [togglePlay, undo, redo])
+  }, [togglePlay, undo, redo, splitAtPlayhead, mergeSelected, deleteSelected])
 
   const clickRow = (id: string, e: React.MouseEvent) => {
     if (e.shiftKey && selAnchor.current) {
@@ -419,15 +563,6 @@ export default function App() {
       const start = last ? last.end : Math.round(curRef.current)
       const id = `${t === 'main' ? 'm' : 'e'}-${PAD(tr.segments.length + 1, 4)}`
       tr.segments.push({ id, start, end: start + 2000, text: '' })
-    })
-    setSelected([])
-  }
-
-  const deleteSelected = () => {
-    if (!selected.length) return
-    mutate((p) => {
-      const t = p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
-      t.segments = t.segments.filter((s) => !selected.includes(s.id))
     })
     setSelected([])
   }
@@ -468,12 +603,20 @@ export default function App() {
         <div className="left">
           <div className="player">
             {media ? (
-              <video ref={videoRef} src={mediaUrl || undefined} controls={false} onTimeUpdate={(e) => { const ms = Math.round((e.target as HTMLVideoElement).currentTime * 1000); curRef.current = ms; if (!playingRef.current) setCurrentMs(ms) }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} style={{ width: '100%', maxHeight: '100%' }} />
+              <>
+                <video ref={videoRef} src={mediaUrl || undefined} controls={false} onTimeUpdate={(e) => { const ms = Math.round((e.target as HTMLVideoElement).currentTime * 1000); curRef.current = ms; if (!playingRef.current) setCurrentMs(ms) }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} style={{ width: '100%', maxHeight: '100%' }} />
+                {needsProxy && (
+                  <div className="placeholder" style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,13,0.9)' }}>
+                    <div>该格式（{media.path.split('.').pop()}）浏览器内核无法直接播放</div>
+                    <button className="primary" onClick={makeProxy} disabled={!!busy}>生成播放代理（FFmpeg 流拷贝，约 20–60 秒）</button>
+                  </div>
+                )}
+              </>
             ) : (
               <div className="placeholder">
                 <div>还没有打开媒体</div>
                 <div>点左上角「打开媒体」选择视频或音轨</div>
-                <div style={{ fontSize: 12 }}>（m2ts / mkv 需要播放代理，后续版本支持）</div>
+                <div style={{ fontSize: 12 }}>（m2ts / mkv 会先做播放代理）</div>
               </div>
             )}
           </div>
@@ -496,6 +639,8 @@ export default function App() {
             <span className="count">{segs.length} 条 · 已选 {selected.length}</span>
             <span className="spacer" />
             <button onClick={addSeg} disabled={!project}>＋ 新增一行</button>
+            <button onClick={splitAtPlayhead} disabled={!project} title="在播放头处拆开本条（B）">拆分（B）</button>
+            <button onClick={mergeSelected} disabled={selected.length < 2} title="合并选中的相邻字幕（C）">合并（C）</button>
             <button onClick={deleteSelected} disabled={!selected.length}>删除所选</button>
             <button onClick={undo} disabled={hip <= 0}>撤销</button>
             <button onClick={redo} disabled={hip >= history.length - 1}>重做</button>
@@ -558,11 +703,11 @@ export default function App() {
 
       <div className="wavewrap">
         <div className="wavehint">
-          <span>波形（点击跳转）</span>
+          <span>波形（点击跳转，拖字幕块边缘调起止）</span>
           <span>时长 {fmt(project?.media?.duration || 0)}</span>
-          <span>空格 播放/暂停 · Ctrl+Z 撤销 · 点击行 = 选中并跳转 · Ctrl/Shift 多选</span>
+          <span>空格 播放/暂停 · B 拆分 · C 合并 · Del 删除 · Ctrl+Z/Y 撤销重做 · 点击行=选中并跳转 · Ctrl/Shift 多选</span>
         </div>
-        <canvas ref={canvasRef} className="wave" onClick={onCanvasClick} />
+        <canvas ref={canvasRef} className="wave" onMouseDown={onCanvasDown} />
       </div>
     </div>
   )

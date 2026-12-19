@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, Menu } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, Menu, desktopCapturer } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { pathToFileURL } = require('node:url')
@@ -60,6 +60,26 @@ function createWindow() {
     const payload = { media: argValue('--open'), sub: argValue('--sub'), project: argValue('--project') }
     if (payload.media || payload.sub || payload.project) {
       setTimeout(() => win.webContents.send('open-path', payload), 400)
+    }
+    const shot = argValue('--shot')
+    if (shot) {
+      const delay = parseInt(argValue('--shot-delay') || '9000', 10)
+      setTimeout(async () => {
+        try {
+          win.show()
+          win.focus()
+          await new Promise((r) => setTimeout(r, 600))
+          const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 1600, height: 1000 }, fetchWindowIcons: false })
+          const src = sources.find((s) => (s.name || '').includes('双语字幕工作台')) || sources.find((s) => (s.name || '').includes('BiSub 双语'))
+          if (src && src.thumbnail && !src.thumbnail.isEmpty()) {
+            fs.writeFileSync(shot, src.thumbnail.toPNG())
+          } else {
+            const img = await win.webContents.capturePage()
+            if (img && !img.isEmpty()) fs.writeFileSync(shot, img.toPNG())
+          }
+        } catch (e) { fs.writeFileSync(shot + '.err.txt', String(e && e.stack || e)) }
+        app.quit()
+      }, delay)
     }
   })
 }

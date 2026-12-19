@@ -31,8 +31,40 @@
       "punct": true,
       "hw": { "devices": ["cuda", "cpu"], "vramGB": "~4-6" },
       "license": "待核实",
-      "status": "planned",
-      "notes": "日语专用微调；接入前需确认的 CTranslate2 仓库 ID、是否离线可用。"
+      "status": "experimental",
+      "notes": "本机缓存版本实测：加载正常，但 VAD+词级时间戳下崩溃(0xC0000005)，最小参数输出乱码；暂不可用，待换转换版本/运行库。"
+    },
+    {
+      "id": "faster-whisper/large-v3-turbo",
+      "engine": "faster-whisper",
+      "model": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+      "name": "Faster-Whisper large-v3-turbo",
+      "langs": ["multilingual"],
+      "langFit": { "ja": "good", "zh": "good", "en": "best" },
+      "timing": "word",
+      "hotword": "prompt",
+      "diarization": false,
+      "punct": true,
+      "hw": { "devices": ["cuda", "cpu"], "vramGB": "~2-4" },
+      "license": "MIT (模型权重另计)",
+      "status": "ready",
+      "notes": "本机实测可用；速度比 large-v3 快，18s 对白样本结果与 large-v3 接近（个别字略简）。"
+    },
+    {
+      "id": "faster-whisper/anime-whisper",
+      "engine": "faster-whisper",
+      "model": "flyfront/anime-whisper-faster",
+      "name": "anime-whisper（动漫日语特化）",
+      "langs": ["ja"],
+      "langFit": { "ja": "best", "zh": "poor", "en": "poor" },
+      "timing": "word",
+      "hotword": "prompt",
+      "diarization": false,
+      "punct": true,
+      "hw": { "devices": ["cuda", "cpu"], "vramGB": "~4-6" },
+      "license": "待核实",
+      "status": "experimental",
+      "notes": "本机缓存版本实测：CUDA 下 VAD/词级时间戳崩溃；CPU 最小参数无输出。暂不可用（可能需匹配的 ctranslate2 版本）。"
     },
     {
       "id": "qwen3-asr/0.6b",

@@ -85,6 +85,27 @@ def read_wav(path):
     return pcm, sr
 
 
+def proxy(media, audio_track=0, video_track=0):
+    """Make a Chromium-playable MP4 proxy (stream copy first, transcode fallback). Cached."""
+    key = cache_key(media, audio_track)
+    out = os.path.join(cache_dir(), "proxy_%s.mp4" % key)
+    if os.path.exists(out) and os.path.getsize(out) > 1000:
+        return out
+    tmp = out + ".part.mp4"
+    base = [ffmpeg_exe(), "-hide_banner", "-loglevel", "error", "-y", "-i", media,
+            "-map", "0:v:%d" % video_track, "-map", "0:a:%d" % audio_track]
+    tails = ["-movflags", "+faststart", "-f", "mp4", tmp]
+    try:
+        _run(base + ["-c:v", "copy", "-c:a", "aac", "-b:a", "160k"] + tails)
+    except Exception:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        _run(base + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                     "-vf", "scale='min(1280,iw)':-2", "-c:a", "aac", "-b:a", "160k"] + tails)
+    os.replace(tmp, out)
+    return out
+
+
 def peaks(media, audio_track=0, hz=20):
     """Compute waveform peaks at `hz` buckets per second: list of floats in [0,1]."""
     wav = ensure_wav(media, audio_track)
