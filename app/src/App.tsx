@@ -93,6 +93,10 @@ export default function App() {
   const [patchInfo, setPatchInfo] = useState<any | null>(null)
   const [abRes, setAbRes] = useState<any | null>(null)
   const [autoSaved, setAutoSaved] = useState(false)
+  const [appVer, setAppVer] = useState('')
+  const [upd, setUpd] = useState<any>(null)
+  const [updPhase, setUpdPhase] = useState<'idle' | 'downloading' | 'ready' | 'error'>('idle')
+  const [updMsg, setUpdMsg] = useState('')
   const [history, setHistory] = useState<Project[]>([])
   const [hip, setHip] = useState(-1)
   const [proxy, setProxy] = useState<string | null>(null)
@@ -130,6 +134,13 @@ export default function App() {
       window.bsub.readFile(ap).then((r: any) => { if (r.ok && r.text && r.text.length > 50) setAutoSaved(true) }).catch(() => {})
     })
     ;(window as any).__bsub = { state: () => ({ project: projectRef.current, selected: selectedRef.current, view: viewRef.current }) }
+    try { window.bsub.info?.().then((i: any) => setAppVer(i?.version || '')).catch(() => {}) } catch (e) { /* ignore */ }
+    const tu = setTimeout(() => {
+      try {
+        window.bsub.checkUpdate?.().then((r: any) => { if (r?.ok && r.hasUpdate) setUpd(r) }).catch(() => {})
+      } catch (e) { /* ignore */ }
+    }, 1800)
+    return () => clearTimeout(tu)
   }, [])
 
   useEffect(() => {
@@ -1125,6 +1136,26 @@ export default function App() {
     setSelected([])
   }
 
+  const checkUpdateNow = useCallback(async () => {
+    setBusy('检查更新…')
+    try {
+      const r = await window.bsub.checkUpdate()
+      if (!r?.ok) { setBusy('检查更新失败：' + (r?.error || '未知错误')); return }
+      if (r.hasUpdate) { setUpd(r); setUpdPhase('idle'); setUpdMsg(''); setBusy('发现新版本 v' + r.latest) }
+      else setBusy('已是最新版本 v' + r.current)
+    } catch (e: any) { setBusy('检查更新失败：' + String(e)) }
+  }, [])
+
+  const doUpdateDownload = useCallback(async () => {
+    setUpdPhase('downloading'); setUpdMsg('')
+    try {
+      const r = await window.bsub.downloadUpdate()
+      if (!r?.ok) throw new Error(r?.error || 'download failed')
+      setUpdPhase('ready')
+      setUpdMsg('v' + (r.version || upd?.latest) + ' 已下载并准备好，重启后生效')
+    } catch (e: any) { setUpdPhase('error'); setUpdMsg('下载失败：' + String(e)) }
+  }, [upd])
+
   const currentTrack = track
   const hasTracks = (project?.tracks?.length || 0) > 1
 
@@ -1132,6 +1163,7 @@ export default function App() {
     <div className="app">
       <div className="topbar">
         <div className="brand">Bi<span>Sub</span> 双语字幕工作台</div>
+        <button onClick={checkUpdateNow} title="检查更新（在线更新：显示更新内容 → 下载 → 重启替换文件）" style={{ padding: '2px 6px', fontSize: 11, color: 'var(--dim)' }}>v{appVer || '…'}</button>
         <button onClick={openMedia}>打开媒体</button>
         <button onClick={importSubtitle} disabled={!project}>导入字幕</button>
         <button onClick={importSecondary} disabled={!project} title="把外语（OCR 源/外字幕）导入副轨，然后可对齐">导入副字幕</button>
@@ -1404,6 +1436,25 @@ export default function App() {
         </div>
         <canvas ref={canvasRef} className="wave" onMouseDown={onCanvasDown} onContextMenu={(e) => e.preventDefault()} />
       </div>
+
+      {upd && upd.hasUpdate && (
+        <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
+          <div style={{ background: '#1a2028', border: '1px solid #33415a', borderRadius: 10, padding: 18, width: 560, maxWidth: '90vw' }}>
+            <h2 style={{ margin: '0 0 8px', fontSize: 18 }}>发现新版本 v{upd.latest} <span style={{ color: 'var(--dim)', fontSize: 12 }}>（当前 v{upd.current}）</span></h2>
+            <div style={{ whiteSpace: 'pre-wrap', fontSize: 13, lineHeight: 1.6, maxHeight: 260, overflow: 'auto', color: '#d7dde6' }}>{upd.notes || '（无更新说明）'}</div>
+            <div style={{ color: 'var(--dim)', fontSize: 11, marginTop: 6 }}>
+              {upd.date ? '发布日期：' + upd.date : ''}{upd.size ? ' · 下载 ' + Math.round(upd.size / 1024) + ' KB' : ''}
+            </div>
+            {updMsg && <div style={{ marginTop: 8, color: updPhase === 'error' ? '#e07a7a' : '#9fd39f' }}>{updMsg}</div>}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 14 }}>
+              {updPhase === 'ready'
+                ? <button className="primary" onClick={() => window.bsub.relaunch()}>立即重启应用更新</button>
+                : <button className="primary" onClick={doUpdateDownload} disabled={updPhase === 'downloading'}>{updPhase === 'downloading' ? '下载中…' : '下载并更新'}</button>}
+              <button onClick={() => { setUpd(null); setUpdPhase('idle'); setUpdMsg('') }}>稍后</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

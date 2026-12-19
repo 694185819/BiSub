@@ -1,6 +1,6 @@
 {
   "name": "bisub",
-  "version": "0.1.0",
+  "version": "0.02",
   "private": true,
   "description": "BiSub 双语字幕工作台",
   "main": "electron/main.cjs",
@@ -16,6 +16,7 @@
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
+    "@electron/packager": "^20.3.1",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.4",
@@ -24,6 +25,9 @@
     "vite": "^5.4.11"
   },
   "pnpm": {
-    "onlyBuiltDependencies": ["electron", "esbuild"]
+    "onlyBuiltDependencies": [
+      "electron",
+      "esbuild"
+    ]
   }
 }

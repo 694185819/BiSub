@@ -3,7 +3,8 @@ const path = require('node:path')
 const fs = require('node:fs')
 const { Readable } = require('node:stream')
 const { pathToFileURL } = require('node:url')
-const { spawn } = require('node:child_process')
+const { spawn, spawnSync } = require('node:child_process')
+const crypto = require('node:crypto')
 
 const APP_DIR = path.join(__dirname, '..')
 const CORE_DIR = path.join(APP_DIR, '..', 'core')
@@ -87,6 +88,75 @@ function runCoreSidecar(args) {
 
 app.on('will-quit', () => { try { if (sidecar) sidecar.kill() } catch (e) { /* ignore */ } })
 
+// ---------- portable online update (version 0.01 -> 0.02 -> ...) ----------
+function semverParts(v) { return String(v || '').split('.').map((x) => parseInt(x, 10) || 0) }
+function appVersion() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8')).version || app.getVersion()
+  } catch (e) { return app.getVersion() }
+}
+function isNewer(a, b) {
+  const x = semverParts(a), y = semverParts(b)
+  const n = Math.max(x.length, y.length)
+  for (let i = 0; i < n; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 }
+  return false
+}
+
+function updateFeedCandidates() {
+  const list = []
+  if (process.env.BSUB_UPDATE_FEED) list.push(process.env.BSUB_UPDATE_FEED)
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'update-config.json'), 'utf8'))
+    if (cfg.feed) list.push(cfg.feed)
+  } catch (e) { /* ignore */ }
+  list.push(path.join(APP_DIR, '..', 'releases', 'latest.json'))
+  try { list.push(path.join(path.dirname(app.getPath('exe')), 'releases', 'latest.json')) } catch (e) {}
+  try { list.push(path.join(path.dirname(app.getPath('exe')), 'latest.json')) } catch (e) {}
+  return Array.from(new Set(list.filter(Boolean)))
+}
+
+async function loadFeed() {
+  for (const f of updateFeedCandidates()) {
+    try {
+      if (/^https?:/i.test(f)) {
+        const res = await net.fetch(f, { bypassCustomProtocolHandlers: true })
+        if (!res.ok) continue
+        const data = await res.json()
+        return { data, base: f.slice(0, f.lastIndexOf('/') + 1), feed: f }
+      }
+      if (fs.existsSync(f)) {
+        const data = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, ''))
+        return { data, base: path.dirname(f) + path.sep, feed: f }
+      }
+    } catch (e) { /* try next */ }
+  }
+  return null
+}
+
+function resolveUpdateUrl(base, u) {
+  if (/^https?:/i.test(u)) return u
+  if (path.isAbsolute(u)) return u
+  if (/^https?:/i.test(base)) return base + String(u).replace(/^\.\//, '')
+  return path.join(base, u)
+}
+
+function pendingUpdateDir() { return path.join(app.getPath('userData'), 'updates', 'pending') }
+
+function applyPendingUpdate() {
+  try {
+    const dir = pendingUpdateDir()
+    const metaPath = path.join(dir, 'apply.json')
+    if (!fs.existsSync(metaPath)) return null
+    const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'))
+    const src = path.join(dir, 'files')
+    if (!fs.existsSync(src)) { fs.rmSync(dir, { recursive: true, force: true }); return null }
+    fs.cpSync(src, APP_DIR, { recursive: true, force: true })
+    fs.rmSync(dir, { recursive: true, force: true })
+    console.log('[update] applied v' + meta.version)
+    return meta
+  } catch (e) { console.error('[update] apply failed', e); return null }
+}
+
 function argValue(name) {
   const argv = process.argv || []
   const i = argv.indexOf(name)
@@ -100,7 +170,7 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 700,
     backgroundColor: '#14161a',
-    title: 'BiSub 双语字幕工作台',
+    title: 'BiSub 双语字幕工作台 v' + appVersion(),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -153,6 +223,28 @@ function createWindow() {
         } catch (e) { console.log('[selftest-patch] ERR ' + e) }
         app.quit()
       }, 6500)
+    }
+    if (argValue('--selftest-update') === '1') {
+      const wcu = win.webContents
+      const sleep2 = (ms) => new Promise((r) => setTimeout(r, ms))
+      setTimeout(async () => {
+        try {
+          const v0 = await wcu.executeJavaScript('document.body.innerText.includes("发现新版本")')
+          console.log('[selftest-update] modal-shown=' + v0 + ' version=' + app.getVersion())
+          const topTxt = await wcu.executeJavaScript('document.body.innerText.slice(0, 200)')
+          console.log('[selftest-update] top=' + JSON.stringify(String(topTxt)))
+          if (!v0) { app.quit(); return }
+          const txt = await wcu.executeJavaScript('document.body.innerText')
+          console.log('[selftest-update] modal-text=' + JSON.stringify(String(txt).slice(0, 500)))
+          await wcu.executeJavaScript('(() => { const b = [...document.querySelectorAll("button")].find((x) => x.textContent.includes("下载并更新")); if (b) b.click(); return !!b })()')
+          await sleep2(4000)
+          const t2 = await wcu.executeJavaScript('document.body.innerText')
+          console.log('[selftest-update] after-download=' + JSON.stringify(String(t2).slice(0, 400)))
+          await wcu.executeJavaScript('(() => { const b = [...document.querySelectorAll("button")].find((x) => x.textContent.includes("立即重启")); if (b) b.click(); return !!b })()')
+          await sleep2(2000)
+        } catch (e) { console.log('[selftest-update] ERR ' + e) }
+        app.quit()
+      }, 8000)
     }
     if (argValue('--selftest') === '1') {
       const wc = win.webContents
@@ -342,6 +434,54 @@ app.whenReady().then(() => {
     python: findPython(),
   }))
 
+  ipcMain.handle('app:info', () => ({ version: appVersion(), packaged: app.isPackaged, electron: process.versions.electron }))
+  ipcMain.handle('app:relaunch', () => { setTimeout(() => { app.relaunch(); app.exit(0) }, 100); return true })
+
+  ipcMain.handle('update:check', async () => {
+    try {
+      const f = await loadFeed()
+      if (!f || !f.data) return { ok: false, error: '找不到更新源（update feed）' }
+      const d = f.data
+      const cur = appVersion()
+      return { ok: true, current: cur, latest: d.version, notes: d.notes || '', date: d.date || '',
+        size: d.size || 0, hasUpdate: isNewer(d.version, cur) }
+    } catch (e) { return { ok: false, error: String(e) } }
+  })
+
+  ipcMain.handle('update:download', async () => {
+    try {
+      const f = await loadFeed()
+      if (!f || !f.data) return { ok: false, error: '找不到更新源' }
+      const d = f.data
+      const url = resolveUpdateUrl(f.base, d.url || '')
+      const zdir = path.join(app.getPath('userData'), 'updates')
+      fs.mkdirSync(zdir, { recursive: true })
+      const zipPath = path.join(zdir, 'BiSub-' + String(d.version).replace(/[^0-9.]/g, '') + '.zip')
+      if (/^https?:/i.test(url)) {
+        const res = await net.fetch(url, { bypassCustomProtocolHandlers: true })
+        if (!res.ok) return { ok: false, error: 'download HTTP ' + res.status }
+        fs.writeFileSync(zipPath, Buffer.from(await res.arrayBuffer()))
+      } else {
+        fs.copyFileSync(url, zipPath)
+      }
+      if (d.sha256) {
+        const h = crypto.createHash('sha256').update(fs.readFileSync(zipPath)).digest('hex')
+        if (h.toLowerCase() !== String(d.sha256).toLowerCase()) return { ok: false, error: 'sha256 校验失败' }
+      }
+      const pend = pendingUpdateDir()
+      fs.rmSync(pend, { recursive: true, force: true })
+      const filesDir = path.join(pend, 'files')
+      fs.mkdirSync(filesDir, { recursive: true })
+      const r = spawnSync('tar', ['-xf', zipPath, '-C', filesDir])
+      if (r.status !== 0) return { ok: false, error: '解压失败: ' + String(r.stderr || '') }
+      fs.writeFileSync(path.join(pend, 'apply.json'), JSON.stringify({ version: d.version, notes: d.notes || '', at: Date.now() }))
+      return { ok: true, version: d.version }
+    } catch (e) { return { ok: false, error: String(e) } }
+  })
+
+  let appliedMeta = null
+  try { appliedMeta = applyPendingUpdate() } catch (e) { console.error(e) }
+  if (appliedMeta) { app.relaunch(); app.exit(0); return }
   createWindow()
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
 })

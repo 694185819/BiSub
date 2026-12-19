@@ -85,9 +85,26 @@ I:\BiSub\
 - [x] **频谱图**：`bsub spectro <media> --start --end --cols 720 --bands 48` → 对数频率 48 带、0..99 dB 热图；
       界面「频谱视图 / 波形视图」按钮切换；缩放/平移/选句后 200ms 防抖取当前窗（离屏 canvas 缓存）；
       色带 紫蓝→橙黄；刻度尺、双 lane、播放头照旧叠在上面
-- [ ] M6 打包（按用户要求暂缓）
-- [ ] M5+ 人声分离（Demucs）/中置声道、A/B 面板、本机校准
-- [ ] M6 打包：electron-builder 出安装包；Python/FFmpeg/模型按需
+- [x] M6 便携版发布：`@electron/packager` → `releases/0.01/BiSub-0.01-win-x64/`（免安装，解压即用）+ zip
+- [x] **在线更新**（v0.02）：启动自动检查 → 弹窗显示新版本更新内容 → 在线下载（sha256）→ 重启自动替换文件（免安装）
+- [x] 打包版本号规则：`0.01 → 0.02 → 0.03 …`（`app/package.json` 的 version），详见「版本与发布」
+
+### 版本与发布 / 在线更新
+
+- 版本号写 `app/package.json` 的 `version`（`0.01`、`0.02`…每次 +0.01）。
+- 打包：`node tools/make-release.mjs` → `releases/<ver>/BiSub-<ver>-win-x64/`（便携文件夹）和同名 `.zip`（约 110MB）。
+  内含 Electron 运行时 + `resources/app`（应用）+ `resources/core`（Python 核心）。
+- 更新源 `latest.json`：`{version,date,notes,url,sha256,size}`。查找顺序：
+  `BSUB_UPDATE_FEED` 环境变量 → `%APPDATA%\bisub\update-config.json` 的 `feed` → `app/../releases/latest.json`
+  → exe 旁 `releases/latest.json` → exe 旁 `latest.json`。支持 http(s) URL 或本地路径（相对 url 相对 feed 所在目录）。
+- 流程：启动 1.8s 后自动检查（或点顶栏版本号 `v0.01` 手动检查）→ 发现新版 → **弹窗显示更新内容/日期/大小** →
+  「下载并更新」（HTTP 下载 → sha256 校验 → 解压到 `%APPDATA%\BiSub\updates\pending`）→「立即重启应用更新」→
+  新进程启动时把 pending 覆盖到 `resources/app` → 自动再启动 → 生效。
+- 更新包 = 只含改动的 app 文件（`resources/app` 的 zip，约 70KB），不用重下 Electron。
+- 发布下一版（0.02→0.03）：改 version 并写 `releases/CHANGELOG.md` → `node tools/make-release.mjs` →
+  把新的 `resources/app` 打成 `releases/update/BiSub-0.03-patch.zip` → 更新 `latest.json`（version/notes/sha256/size）→
+  放到 feed 位置（exe 旁 / 服务器）。本地测试：`python -m http.server 8765 --directory I:\BiSub\releases`，
+  设 `BSUB_UPDATE_FEED=http://127.0.0.1:8765/latest.json`。
 
 ### 双语合并验证（2026-12-19）
 

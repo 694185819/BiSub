@@ -3,6 +3,7 @@ app/dist/
 app/*.log
 app/.tmp/
 docs/shot-*.png
+releases/
 __pycache__/
 *.pyc
 .venv/
