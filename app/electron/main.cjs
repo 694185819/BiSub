@@ -1,4 +1,4 @@
-﻿const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, Menu, desktopCapturer } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, Menu, desktopCapturer } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { Readable } = require('node:stream')
@@ -204,7 +204,7 @@ function createWindow() {
           win.focus()
           await new Promise((r) => setTimeout(r, 600))
           const sources = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 1600, height: 1000 }, fetchWindowIcons: false })
-          const src = sources.find((s) => (s.name || '').includes('双语字幕工作台')) || sources.find((s) => (s.name || '').includes('BiSub 双语'))
+          const src = argValue('--shot-page') === '1' ? null : (sources.find((s) => (s.name || '').startsWith('BiSub 双语字幕工作台 v')) || sources.find((s) => (s.name || '').includes('双语字幕工作台')) || sources.find((s) => (s.name || '').includes('BiSub 双语')))
           if (src && src.thumbnail && !src.thumbnail.isEmpty()) {
             fs.writeFileSync(shot, src.thumbnail.toPNG())
           } else {
@@ -225,6 +225,24 @@ function createWindow() {
           const n = await wcp.executeJavaScript('document.querySelectorAll(".relisten .rrow").length')
           console.log('[selftest-patch] clicked=' + ok + ' rows=' + n + ' | ' + JSON.stringify(t))
         } catch (e) { console.log('[selftest-patch] ERR ' + e) }
+        app.quit()
+      }, 6500)
+    }
+    if (argValue('--selftest-editbox') === '1') {
+      const wce = win.webContents
+      const sle = (ms) => new Promise((r) => setTimeout(r, ms))
+      setTimeout(async () => {
+        try {
+          await wce.executeJavaScript("(() => { const tr=document.querySelector('table.cues tbody tr'); tr.querySelector('td').click(); return 1 })()")
+          await sle(400)
+          const a = await wce.executeJavaScript("(() => { const i=document.querySelector('input.edittext'); const st=window.__bsub.state(); return i ? {val:i.value, sel:st.selected, times:[...document.querySelectorAll('input.edit-time')].map(x=>x.value)} : null })()")
+          console.log('[selftest-editbox] after-select ' + JSON.stringify(a))
+          await wce.executeJavaScript("(() => { const i=document.querySelector('input.edittext'); i.focus(); const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; setter.call(i,'改一下'); i.dispatchEvent(new Event('input',{bubbles:true})); i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})); return 1 })()")
+          await sle(500)
+          const b = await wce.executeJavaScript("(() => { const i=document.querySelector('input.edittext'); const st=window.__bsub.state(); return {val:i && i.value, sel:st.selected, seg0:st.project.tracks.find(t=>t.id==='main').segments[0].text} })()")
+          console.log('[selftest-editbox] after-enter ' + JSON.stringify(b))
+          try { const img = await wce.capturePage(); if (img && !img.isEmpty()) fs.writeFileSync('I:\\BiSub\\docs\\shot-18.png', img.toPNG()) } catch (e2) {}
+        } catch (e) { console.log('[selftest-editbox] ERR ' + e) }
         app.quit()
       }, 6500)
     }
