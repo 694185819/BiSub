@@ -228,6 +228,26 @@ function createWindow() {
         app.quit()
       }, 6500)
     }
+    if (argValue('--selftest-next') === '1') {
+      const wcn = win.webContents
+      const sln = (ms) => new Promise((r) => setTimeout(r, ms))
+      setTimeout(async () => {
+        try {
+          await wcn.executeJavaScript("(() => { const c=document.querySelector('canvas.wave'); const r=c.getBoundingClientRect(); const x=r.left+r.width*0.38, y=r.top+24; c.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,clientX:x,clientY:y})); return 1 })()")
+          await sln(500)
+          const v1 = await wcn.executeJavaScript("document.querySelector('input.spectext')?.value")
+          await wcn.executeJavaScript("(() => { const i=document.querySelector('input.spectext'); const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; setter.call(i, '你好啊'); i.dispatchEvent(new Event('input',{bubbles:true})); i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true})); return 1 })()")
+          await sln(700)
+          const o2 = await wcn.executeJavaScript("(() => { const i=document.querySelector('input.spectext'); const st=window.__bsub.state(); return { input: i && i.value, focused: document.activeElement===i, seg0: st.project.tracks.find(t=>t.id==='main').segments[0].text, sel: st.selected, t: Math.round(document.querySelector('video').currentTime*1000) } })()")
+          console.log('[selftest-next] first=' + JSON.stringify(v1) + ' afterEnter=' + JSON.stringify(o2))
+          await wcn.executeJavaScript("(() => { const i=document.querySelector('input.spectext'); i.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',shiftKey:true,bubbles:true,cancelable:true})); return 1 })()")
+          await sln(500)
+          const v3 = await wcn.executeJavaScript("document.querySelector('input.spectext')?.value")
+          console.log('[selftest-next] afterShiftEnter=' + JSON.stringify(v3))
+        } catch(e) { console.log('[selftest-next] ERR ' + e) }
+        app.quit()
+      }, 6500)
+    }
     if (argValue('--selftest-textbox') === '1') {
       const wct = win.webContents
       const slt = (ms) => new Promise((r) => setTimeout(r, ms))

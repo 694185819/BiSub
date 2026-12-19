@@ -1700,7 +1700,25 @@ export default function App() {
               <input autoFocus className="spectext" value={editVal}
                 onChange={(ev) => setEditVal(ev.target.value)}
                 onBlur={() => { if (editVal !== es.text) updateSeg(es.id, { text: editVal }, true, et.id); setEditing(null) }}
-                onKeyDown={(ev) => { if (ev.key === 'Enter') (ev.target as HTMLInputElement).blur(); if (ev.key === 'Escape') setEditing(null) }}
+                onKeyDown={(ev) => {
+                  if (ev.key === 'Escape') { setEditing(null); return }
+                  if (ev.key === 'Enter') {
+                    ev.preventDefault()
+                    if (editVal !== es.text) updateSeg(es.id, { text: editVal }, true, et.id)
+                    const idx = et.segments.findIndex((s) => s.id === es.id)
+                    const nx = et.segments[idx + (ev.shiftKey ? -1 : 1)]
+                    if (nx) {
+                      setEditing({ trackId: et.id, segId: nx.id })
+                      setEditVal(nx.text)
+                      seek(nx.start)
+                      focusCue(nx)
+                      const pr = projectRef.current
+                      const mid = pr ? (et.role === 'main' ? nx.id : ((pr.bindings || []).find((b: any) => b.ext === nx.id)?.main || null)) : null
+                      if (mid) setSelected([mid])
+                    } else setEditing(null)
+                  }
+                }}
+                title="回车 = 保存并跳到下一句（同轨）· Shift+回车 = 上一句 · Esc = 取消"
                 style={{ position: 'absolute', left: Math.max(0, x0px), top, width: Math.max(60, Math.min(cw - Math.max(0, x0px), x1px - x0px)), height: 22, zIndex: 5, boxSizing: 'border-box' }} />
             )
           })()}
