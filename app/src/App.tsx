@@ -88,7 +88,7 @@ export default function App() {
   const [hotwords, setHotwords] = useState('コルシカ,ウォリック,トワイライツ,ノーマル,タグ付き')
   const [models, setModels] = useState<any[]>([])
   const [recModels, setRecModels] = useState<string[]>([])
-  const [relisten, setRelisten] = useState<{ results: any[] } | null>(null)
+  const [relisten, setRelisten] = useState<{ results: any[]; trackId?: string } | null>(null)
   const [qaRes, setQaRes] = useState<any | null>(null)
   const [patchInfo, setPatchInfo] = useState<any | null>(null)
   const [abRes, setAbRes] = useState<any | null>(null)
@@ -486,18 +486,47 @@ export default function App() {
     } catch (e: any) { setErr(String(e)); setBusy('') }
   }, [media, lang, model, hotwords, recipe])
 
+  // ASR 的目标轨：若当前轨语言与识别语言不符（双语双列里选的是中文主轨、识别语言是 ja），
+  // 自动改用语言匹配的轨（副轨·日文），并把选区 id 映射过去（bindings / 同 start）
+  const asrTargetSelection = useCallback((): { trackId: string; ids: string[] } => {
+    const pr = projectRef.current
+    const sel = selectedRef.current
+    const act = pr?.tracks.find((t) => t.id === activeTrackRef.current) || pr?.tracks?.[0]
+    if (!pr || !act) return { trackId: activeTrackRef.current, ids: sel }
+    const lc = (t: any) => String(t.language || '').toLowerCase()
+    let target: any = act
+    if (lc(act) !== String(lang || '').toLowerCase()) {
+      const alt = pr.tracks.find((t: any) => t.role !== 'annotation' && (t.segments?.length || 0) > 0 && lc(t) === String(lang || '').toLowerCase())
+      if (alt) target = alt
+    }
+    if (target.id === act.id) return { trackId: act.id, ids: sel }
+    const out: string[] = []
+    for (const id of sel) {
+      if (target.segments.some((x: any) => x.id === id)) { out.push(id); continue }
+      const s = (act.segments || []).find((x: any) => x.id === id)
+      if (!s) continue
+      const bd = (pr.bindings || []).find((b: any) => b.main === id || b.ext === id)
+      let cand = bd ? target.segments.find((x: any) => x.id === (bd.main === id ? bd.ext : bd.main)) : null
+      if (!cand) cand = target.segments.find((x: any) => x.start === s.start)
+      if (cand) out.push(cand.id)
+    }
+    return { trackId: target.id, ids: out }
+  }, [lang])
+
   const relistenSel = useCallback(async (mode: 'per-cue' | 'range') => {
     if (!project || !selected.length) return
-    const ids = selected
+    const tgt = asrTargetSelection()
+    if (!tgt.ids.length) { setBusy('所选行在语言匹配（' + lang + '）的轨上没找到对应句'); return }
+    const ids = tgt.ids
     setBusy(mode === 'per-cue' ? '重听所选（逐条）…' : '整段重听…'); setErr('')
     try {
       const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-rt.json'
       await window.bsub.writeFile(tmp, JSON.stringify(project))
-      const r = await window.bsub.runCore(['relisten', tmp, '--ids', ids.join(','), '--mode', mode, '--lang', lang, '--model', model, '--hotwords', hotwords, '--recipe', recipe])
+      const r = await window.bsub.runCore(['relisten', tmp, '--ids', ids.join(','), '--mode', mode, '--lang', lang, '--model', model, '--hotwords', hotwords, '--recipe', recipe, '--track-id', tgt.trackId])
       if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
-      setRelisten({ results: r.json.results || [] })
+      setRelisten({ results: r.json.results || [], trackId: tgt.trackId })
     } catch (e: any) { setErr(String(e)) } finally { setBusy('') }
-  }, [project, selected, lang, model, hotwords, recipe])
+  }, [project, selected, lang, model, hotwords, recipe, asrTargetSelection])
 
   const runQa = useCallback(async (withAsr = false) => {
     const pr = projectRef.current
@@ -507,34 +536,37 @@ export default function App() {
       const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-qa.json'
       await window.bsub.writeFile(tmp, JSON.stringify(pr))
       const args = ['qa', tmp, '--track', activeTrack]
+      let qaTrackId = activeTrack
       if (withAsr) {
-        const ids = selectedRef.current
-        if (!ids.length) { setBusy('先选中要校对的行，再点「校对(识别)」'); return }
-        args.push('--asr', '--ids', ids.join(','), '--model', model, '--lang', lang, '--recipe', recipe)
+        const tgt = asrTargetSelection()
+        if (!tgt.ids.length) { setBusy('先选中要校对的行，再点「校对(识别)」'); return }
+        qaTrackId = tgt.trackId
+        args[3] = tgt.trackId
+        args.push('--asr', '--asr-all', '--ids', tgt.ids.join(','), '--model', model, '--lang', lang, '--recipe', recipe)
       }
       const r = await window.bsub.runCore(args)
       if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
-      setQaRes({ structural: r.json.structural || [], asr: r.json.asr || null })
+      setQaRes({ structural: r.json.structural || [], asr: r.json.asr || null, trackId: qaTrackId })
       setBusy('检查完成：结构 ' + ((r.json.structural || []).length) + ' 条' + (r.json.asr ? ' · 识别 ' + r.json.asr.length + ' 条' : ''))
     } catch (e: any) { setErr(String(e)); setBusy('') }
-  }, [activeTrack, model, lang, recipe])
+  }, [activeTrack, model, lang, recipe, asrTargetSelection])
 
   const runCompare = useCallback(async () => {
     const pr = projectRef.current
     if (!pr) return
-    const ids = selectedRef.current
-    if (!ids.length) { setBusy('先选中要比较的行'); return }
+    const tgt = asrTargetSelection()
+    if (!tgt.ids.length) { setBusy('先选中要比较的行'); return }
     setBusy('A/B 识别对比中…'); setErr('')
     try {
       const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-ab.json'
       await window.bsub.writeFile(tmp, JSON.stringify(pr))
       const recipes = recipe === 'raw' ? 'raw,loudnorm' : `raw,${recipe}`
-      const r = await window.bsub.runCore(['compare', tmp, '--ids', ids.join(','), '--recipes', recipes, '--track-id', activeTrack, '--model', model, '--lang', lang, '--hotwords', hotwords])
+      const r = await window.bsub.runCore(['compare', tmp, '--ids', tgt.ids.join(','), '--recipes', recipes, '--track-id', tgt.trackId, '--model', model, '--lang', lang, '--hotwords', hotwords])
       if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
       setAbRes(r.json)
       setBusy('A/B 对比完成')
     } catch (e: any) { setErr(String(e)); setBusy('') }
-  }, [recipe, model, lang, hotwords, activeTrack])
+  }, [recipe, model, lang, hotwords, asrTargetSelection])
 
   const runSyncOffset = useCallback(async () => {
     const pr = projectRef.current
@@ -599,12 +631,13 @@ export default function App() {
 
   const applyHeard = useCallback((f: any) => {
     mutate((p) => {
-      const t = p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
+      const t = p.tracks.find((x) => x.id === (qaRes as any)?.trackId) || p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
       const s = t.segments.find((x) => x.id === f.id)
       if (s && f.heard) s.text = f.heard
     })
     setQaRes((q: any) => q ? { ...q, asr: (q.asr || []).filter((x: any) => x.id !== f.id) } : q)
-  }, [activeTrack, mutate])
+    setBusy('已采用识别文本')
+  }, [activeTrack, mutate, qaRes])
 
   const runPatch = useCallback(async (write: boolean) => {
     const pr = projectRef.current
@@ -629,7 +662,7 @@ export default function App() {
 
   const applyRelisten = useCallback((res: any, all: boolean) => {
     mutate((p) => {
-      const t = p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
+      const t = p.tracks.find((x) => x.id === (relisten as any)?.trackId) || p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
       if (!t) return
       for (const r of relisten?.results || []) {
         if (!all && r.id !== res.id) continue
@@ -1435,7 +1468,7 @@ export default function App() {
 
           {qaRes && (
             <div className="relisten">
-              <h3>检查结果（结构 {qaRes.structural.length} 条{qaRes.asr ? ` · 识别 ${qaRes.asr.length} 条` : ''}）
+              <h3>检查结果（{qaRes.trackId ? ((project?.tracks.find((t) => t.id === qaRes.trackId)?.name) || qaRes.trackId) + ' · ' : ''}结构 {qaRes.structural.length} 条{qaRes.asr ? ` · 识别 ${qaRes.asr.length} 条` : ''}）
                 <button style={{ marginLeft: 10 }} onClick={() => setQaRes(null)}>关闭</button>
               </h3>
               {qaRes.structural.length === 0 && <div style={{ color: 'var(--dim)' }}>结构检查没有发现问题。</div>}
@@ -1510,8 +1543,10 @@ export default function App() {
           )}
 
           {relisten && (() => {
+            const rtr = project?.tracks.find((t) => t.id === relisten.trackId)
+            const rsegs = rtr?.segments || segs
             const rows = relisten.results.map((r) => {
-              const seg = segs.find((s) => s.id === r.id)
+              const seg = rsegs.find((s) => s.id === r.id)
               const old = seg?.text || ''
               const sim = similarity(old, r.newText || '')
               return { r, seg, old, sim }
@@ -1521,7 +1556,7 @@ export default function App() {
             const nDiff = rows.filter(isDiff).length
             return (
               <div className="relisten">
-                <h3>重听结果（{rows.length}，差异 {nDiff}）
+                <h3>重听结果{rtr ? ` · ${rtr.name || rtr.id}（${rtr.language}）` : ''}（{rows.length}，差异 {nDiff}）
                   <label style={{ fontSize: 12, marginLeft: 10, color: 'var(--dim)', fontWeight: 400 }}>
                     <input type="checkbox" checked={onlyDiff} onChange={(e) => setOnlyDiff(e.target.checked)} /> 只看差异(&lt;80%)
                   </label>

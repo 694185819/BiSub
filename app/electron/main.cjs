@@ -224,6 +224,32 @@ function createWindow() {
         app.quit()
       }, 6500)
     }
+    if (argValue('--selftest-qa') === '1') {
+      const wcq = win.webContents
+      const slq = (ms) => new Promise((r) => setTimeout(r, ms))
+      setTimeout(async () => {
+        try {
+          await wcq.executeJavaScript('(() => { const b=[...document.querySelectorAll("button")].find(x=>x.textContent==="双语双列"); if(b) b.click(); return !!b })()')
+          await slq(700)
+          const before = await wcq.executeJavaScript('(() => { const st=window.__bsub.state(); const p=st.project; const mt=p.tracks.find(t=>t.role==="main"); const s19=mt.segments[18]; const bd=(p.bindings||[]).find(b=>b.main===s19.id); const et=p.tracks.find(t=>t.role==="secondary"); const e=et.segments.find(x=>x.id===(bd&&bd.ext)); return {mid:s19.id, mainText:s19.text, eid:e&&e.id, extText:e&&e.text} })()')
+          console.log('[selftest-qa] before ' + JSON.stringify(before))
+          const rr = await wcq.executeJavaScript('(() => { const r=document.querySelectorAll("table.cues tbody tr")[18].getBoundingClientRect(); return [r.left,r.top,r.width,r.height] })()')
+          const cx = Math.round(rr[0]+rr[2]*0.3), cy = Math.round(rr[1]+rr[3]/2)
+          wcq.sendInputEvent({type:'mouseMove',x:cx,y:cy}); wcq.sendInputEvent({type:'mouseDown',x:cx,y:cy,button:'left',clickCount:1}); wcq.sendInputEvent({type:'mouseUp',x:cx,y:cy,button:'left',clickCount:1})
+          await slq(500)
+          await wcq.executeJavaScript('(() => { const b=[...document.querySelectorAll("button")].find(x=>x.textContent==="校对(识别)"); if(b) b.click(); return !!b })()')
+          let h3 = null
+          for (let i = 0; i < 90; i++) { await slq(1000); h3 = await wcq.executeJavaScript('(() => { const h=document.querySelector(".relisten h3"); return h ? h.innerText : null })()'); if (h3 && h3.includes("识别")) break }
+          console.log('[selftest-qa] panel=' + JSON.stringify(h3 && h3.slice(0,200)))
+          const nb = await wcq.executeJavaScript('(() => { const bs=[...document.querySelectorAll("button")].filter(x=>x.textContent==="采用"); if(bs.length){bs[0].click(); return bs.length} return 0 })()')
+          console.log('[selftest-qa] adopt-buttons=' + nb)
+          await slq(800)
+          const after = await wcq.executeJavaScript('(() => { const st=window.__bsub.state(); const p=st.project; const mt=p.tracks.find(t=>t.role==="main"); const s19=mt.segments[18]; const et=p.tracks.find(t=>t.role==="secondary"); const e=et.segments.find(x=>x.id===' + JSON.stringify(before.eid) + '); return {mainText:s19.text, extText:e&&e.text} })()')
+          console.log('[selftest-qa] after ' + JSON.stringify(after))
+        } catch (e) { console.log('[selftest-qa] ERR ' + e) }
+        app.quit()
+      }, 7000)
+    }
     if (argValue('--selftest-stop') === '1') {
       const wcs = win.webContents
       const sl = (ms) => new Promise((r) => setTimeout(r, ms))

@@ -47,8 +47,12 @@ def structural(segs, cps=20, maxchars=25, minms=500, maxms=7000):
     return flags
 
 
-def asr_compare(segs, results, sim_threshold=0.6):
-    """Compare segments against per-cue ASR results (from asr.relisten)."""
+def asr_compare(segs, results, sim_threshold=0.6, include_all=False):
+    """Compare segments against per-cue ASR results (from asr.relisten).
+
+    include_all=True also returns matching rows (issues=[]) so the UI can show the
+    recognised text and offer「采用」even when similarity is high.
+    """
     by_id = {r["id"]: r for r in results}
     flags = []
     for s in segs:
@@ -62,7 +66,7 @@ def asr_compare(segs, results, sim_threshold=0.6):
             issues.append("未识别到语音")
         elif ratio < sim_threshold:
             issues.append("与识别不符(%.2f)" % ratio)
-        if issues:
+        if issues or include_all:
             flags.append({"id": s["id"], "start": s["start"], "end": s["end"],
                           "text": s.get("text", ""), "heard": r.get("newText", ""),
                           "similarity": round(ratio, 3), "confidence": r.get("confidence"),

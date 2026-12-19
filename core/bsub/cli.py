@@ -119,7 +119,7 @@ def cmd_qa(a):
     if a.asr and segs:
         res = relisten(proj, [s["id"] for s in segs], mode="per-cue", model=a.model,
                        language=(a.lang or None), track_id=t["id"], recipe=(a.recipe or "raw"))
-        result["asr"] = qamod.asr_compare(segs, res, a.sim)
+        result["asr"] = qamod.asr_compare(segs, res, a.sim, include_all=getattr(a, "asr_all", False))
     result["counts"] = {"structural": len(result["structural"]), "asr": len(result.get("asr") or [])}
     out(result)
 
@@ -338,6 +338,7 @@ def main(argv=None):
     sp.add_argument("--asr", action="store_true"); sp.add_argument("--ids", default="")
     sp.add_argument("--model", default="large-v3"); sp.add_argument("--lang", default="")
     sp.add_argument("--sim", type=float, default=0.6); sp.add_argument("--recipe", default="raw")
+    sp.add_argument("--asr-all", action="store_true")
     sp.add_argument("--cps", type=float, default=20); sp.add_argument("--maxchars", type=int, default=25)
     sp.add_argument("--minms", type=int, default=500); sp.add_argument("--maxms", type=int, default=7000)
     sp.set_defaults(fn=cmd_qa)
