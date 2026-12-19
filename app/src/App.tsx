@@ -199,37 +199,85 @@ export default function App() {
     } catch (e: any) { setErr(String(e)); setBusy('') }
   }, [media])
 
-  const importSubtitlePath = useCallback(async (p: string) => {
+  const runAlign = useCallback(async () => {
+    const pr = projectRef.current
+    if (!pr) return
+    setBusy('双语对齐中…'); setErr('')
+    try {
+      const temp = pathsRef.current?.temp || 'C:/Windows/Temp'
+      const pin = temp + '/bisub-align-in.json'
+      const pout = temp + '/bisub-align-out.json'
+      await window.bsub.writeFile(pin, JSON.stringify(pr))
+      const r = await window.bsub.runCore(['align', pin, '--out', pout, '--op', '100'])
+      if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
+      const rr = await window.bsub.readFile(pout)
+      if (!rr.ok) throw new Error(rr.error)
+      setProject(JSON.parse(rr.text))
+      setActiveTrack('main')
+      setSelected([])
+      const st = r.json?.stats || {}
+      setBusy(`双语对齐完成：1:1=${st['1:1']} · 1:N=${st['1:N']} · N:1=${st['N:1']} · N:M=${st['N:M']} · 标注=${st.annotations}`)
+    } catch (e: any) { setErr(String(e)); setBusy('') }
+  }, [])
+
+  const importSubtitlePath = useCallback(async (p: string, role: 'auto' | 'main' | 'secondary' = 'auto') => {
     if (!p) return
     setBusy('读取字幕…')
     try {
       const res = await core('parse-sub', p)
       const all: any[] = res.segments || []
-      let mainSegs: any[] = all, extSegs: any[] = []
-      if (res.format === 'ass' && res.styles?.includes('中文') && res.styles?.includes('日文')) {
+      const dialogue: any[] = res.dialogue || all
+      const anns: any[] = res.annotations || []
+      const isBilingual = res.format === 'ass' && res.styles?.includes('中文') && res.styles?.includes('日文')
+      let mainSegs: any[] = []
+      let extSegs: any[] = []
+      let mainLang = lang
+      let extLang = lang === 'ja' ? 'zh' : 'ja'
+      if (role === 'secondary') {
+        extSegs = isBilingual ? all.filter((e) => e.style === '日文') : dialogue
+        extLang = isBilingual ? 'ja' : (lang === 'ja' ? 'ja' : lang)
+      } else if (isBilingual) {
         mainSegs = all.filter((e) => e.style === '中文')
         extSegs = all.filter((e) => e.style === '日文')
+        mainLang = 'zh'
+        extLang = 'ja'
+      } else {
+        mainSegs = dialogue
       }
       const toSegs = (arr: any[], prefix: string) => arr.map((e, i) => ({ id: `${prefix}-${PAD(i + 1, 4)}`, start: e.start, end: e.end, text: e.text }))
+      let needAlign = false
       setProject((prev) => {
         const base: Project = prev || { version: 1, media: { path: '', duration: 0 }, tracks: [], bindings: [], asr: {}, overrides: [] }
         const next: Project = JSON.parse(JSON.stringify(base))
-        next.tracks = next.tracks.filter((t) => t.id === 'main' && !t.segments.length)
-        let mt = next.tracks.find((t) => t.id === 'main')
-        if (!mt) { mt = { id: 'main', role: 'main', language: lang, name: '主轨', segments: [] }; next.tracks.unshift(mt) }
-        mt.segments = toSegs(mainSegs, 'm')
-        if (res.format === 'ass' && res.styles?.includes('日文') && extSegs.length) {
-          next.tracks = next.tracks.filter((t) => t.id !== 'ext-1')
-          next.tracks.push({ id: 'ext-1', role: 'secondary', language: 'ja', name: '副轨', segments: toSegs(extSegs, 'e') })
+        if (mainSegs.length) {
+          let mt = next.tracks.find((t) => t.id === 'main')
+          if (!mt) { mt = { id: 'main', role: 'main', language: mainLang, name: '主轨', segments: [] }; next.tracks.unshift(mt) }
+          mt.language = mainLang
+          mt.segments = toSegs(mainSegs, 'm')
         }
+        if (extSegs.length) {
+          next.tracks = next.tracks.filter((t) => t.id !== 'ext-1')
+          next.tracks.push({ id: 'ext-1', role: 'secondary', language: extLang, name: '副轨', segments: toSegs(extSegs, 'e') })
+        }
+        if (anns.length) {
+          next.tracks = next.tracks.filter((t) => t.id !== 'ann')
+          next.tracks.push({ id: 'ann', role: 'annotation', language: extLang, name: '发音标注', segments: anns.map((a, i) => ({ id: `a-${PAD(i + 1, 4)}`, start: a.start, end: a.end, text: a.text, x: a.x ?? 960, y: a.y ?? 1050 })) })
+        }
+        needAlign = extSegs.length > 0 && (next.tracks.find((t) => t.id === 'main')?.segments?.length || 0) > 0 && role !== 'auto'
         return next
       })
+      if (needAlign) setTimeout(() => { void runAlign() }, 200)
     } catch (e: any) { setErr(String(e)) } finally { setBusy('') }
-  }, [lang])
+  }, [lang, runAlign])
 
   const importSubtitle = useCallback(async () => {
     const p = await window.bsub.openSubtitle()
-    if (p) await importSubtitlePath(p)
+    if (p) await importSubtitlePath(p, 'auto')
+  }, [importSubtitlePath])
+
+  const importSecondary = useCallback(async () => {
+    const p = await window.bsub.openSubtitle()
+    if (p) await importSubtitlePath(p, 'secondary')
   }, [importSubtitlePath])
 
   const saveProject = useCallback(async () => {
@@ -576,6 +624,8 @@ export default function App() {
         <div className="brand">Bi<span>Sub</span> 双语字幕工作台</div>
         <button onClick={openMedia}>打开媒体</button>
         <button onClick={importSubtitle} disabled={!project}>导入字幕</button>
+        <button onClick={importSecondary} disabled={!project} title="把外语（OCR 源/外字幕）导入副轨，然后可对齐">导入副字幕</button>
+        <button onClick={runAlign} disabled={!project || !(project.tracks?.some((t) => t.role === 'secondary' && t.segments?.length))} title="把副轨按主轨时间轴对齐、切分（GANGSTA 规则）">双语对齐</button>
         <button onClick={openProject}>打开工程</button>
         <button onClick={saveProject} disabled={!project}>保存工程</button>
         <button onClick={() => doExport('srt')} disabled={!track || !segs.length}>导出 SRT</button>

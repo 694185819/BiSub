@@ -96,19 +96,22 @@ def _style_for(lang, styles):
 
 
 def build_ass(segments_main, segments_secondary=None, lang_main="zh", lang_secondary="ja",
-              styles=None, title="BiSub"):
-    """Emit a bilingual ASS.
+              styles=None, title="BiSub", annotations=None):
+    """Emit a bilingual ASS (optional furigana/annotation events).
 
     Both language tracks share the same 1920x1080 canvas and MarginV=60; in libass the first
     drawn event sits at the bottom, so Japanese is written before Chinese at equal start times
-    (Chinese stays on top, like the GANGSTA files).
+    (Chinese stays on top, like the GANGSTA files). Annotations are positioned with a pos override.
     """
     styles = styles or DEFAULT_STYLES
     main_style = _style_for(lang_main, styles)
     sec_style = _style_for(lang_secondary, styles)
+    ann_style = styles.get("ann")
     used = [main_style]
     if sec_style["Name"] != main_style["Name"]:
         used.append(sec_style)
+    if annotations and ann_style is not None:
+        used.append(ann_style)
     lines = [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -129,12 +132,18 @@ def build_ass(segments_main, segments_secondary=None, lang_main="zh", lang_secon
     ]
     order = []
     for s in segments_main:
-        order.append((s, main_style))
+        order.append((s, main_style, 1))
     for s in segments_secondary or []:
-        order.append((s, sec_style))
-    order.sort(key=lambda x: (x[0]["start"], 0 if x[1]["Name"] == "日文" else 1))
-    for s, st in order:
+        order.append((s, sec_style, 0 if sec_style["Name"] == "日文" else 1))
+    for s in annotations or []:
+        order.append((s, ann_style or main_style, -1))
+    order.sort(key=lambda x: (x[0]["start"], x[2]))
+    for s, st, kind in order:
         text = (s.get("text") or "").replace("\n", "\\N")
+        if kind == -1:
+            x = s.get("x", 960)
+            y = s.get("y", 1050)
+            text = "{\\fs20\\pos(%d,%d)}%s" % (int(x), int(y), text)
         lines.append("Dialogue: 0,%s,%s,%s,,0,0,0,,%s" % (
             fmt_ass(s["start"]), fmt_ass(s["end"]), st["Name"], text))
     return "\n".join(lines) + "\n"

@@ -51,15 +51,19 @@ def cmd_proxy(a):
 
 
 def cmd_parse_sub(a):
+    from .bilingual import load_foreign
     text = _read_text(a.file)
     ext = os.path.splitext(a.file)[1].lower()
     if ext in (".ass", ".ssa"):
         parsed = assmod.parse_ass(text)
-        segs = [{"start": e["start"], "end": e["end"], "text": e["text"], "style": e["style"]} for e in parsed["events"]]
-        out({"format": "ass", "styles": list(parsed["styles"].keys()), "segments": segs})
+        segs = [{"start": e["start"], "end": e["end"], "text": e["text"], "style": e["style"]}
+                for e in parsed["events"]]
+        dia, ann = load_foreign(parsed["events"])
+        out({"format": "ass", "styles": list(parsed["styles"].keys()), "segments": segs,
+             "dialogue": dia, "annotations": ann})
     else:
         segs = srtmod.parse_srt(text)
-        out({"format": "srt", "segments": segs})
+        out({"format": "srt", "segments": segs, "dialogue": segs, "annotations": []})
 
 
 def cmd_transcribe(a):
@@ -107,10 +111,95 @@ def cmd_export(a):
             if st:
                 sec = [{"start": s["start"], "end": s["end"], "text": s.get("text", "")} for s in st["segments"]]
                 lang_sec = (st.get("language") or "ja")
-        text = assmod.build_ass(segs, sec, lang_main=lang_main, lang_secondary=lang_sec, title=a.title)
+        ann_track = next((t for t in proj.get("tracks", []) if t.get("role") == "annotation"), None)
+        anns = None
+        if ann_track:
+            anns = [{"start": s["start"], "end": s["end"], "text": s.get("text", ""),
+                     "x": s.get("x", 960), "y": s.get("y", 1050)} for s in ann_track["segments"]]
+        text = assmod.build_ass(segs, sec, lang_main=lang_main, lang_secondary=lang_sec,
+                                title=a.title, annotations=anns)
     with open(a.out, "w", encoding="utf-8-sig", newline="\n") as f:
         f.write(text)
     out({"ok": True, "out": a.out})
+
+
+def _load_events(path):
+    text = _read_text(path)
+    ext = os.path.splitext(path)[1].lower()
+    if ext in (".ass", ".ssa"):
+        return assmod.parse_ass(text)["events"]
+    segs = srtmod.parse_srt(text)
+    return [{"style": "Default", "start": s["start"], "end": s["end"],
+             "text": s["text"], "raw": s["text"]} for s in segs]
+
+
+def cmd_merge(a):
+    from .bilingual import load_foreign, merge_bilingual, clean_base
+    base = []
+    for e in _load_events(a.main):
+        t = clean_base(e.get("text", ""))
+        if t:
+            base.append({"id": "m-%04d" % (len(base) + 1), "start": e["start"], "end": e["end"], "text": t})
+    f_ev = _load_events(a.foreign)
+    dia, ann = load_foreign(f_ev)
+    res = merge_bilingual(base, dia, ann, base_lang=a.main_lang, foreign_lang=a.foreign_lang,
+                          op_limit_ms=int(a.op * 1000))
+    prj = projmod.new_project(a.media or "", duration=0, language=a.main_lang)
+    if a.media:
+        try:
+            from .media import probe
+            prj["media"]["duration"] = probe(a.media)["duration"]
+        except Exception:
+            pass
+    mt = projmod.track(prj, "main")
+    mt["language"] = a.main_lang
+    mt["name"] = "主轨"
+    mt["segments"] = [dict(b) for b in base]
+    et = projmod.ensure_track(prj, "ext-1", "secondary", a.foreign_lang, "副轨")
+    for i, b in enumerate(base):
+        txt = res["foreign"].get(b["id"], "")
+        if not txt:
+            continue
+        eid = "e-%04d" % (i + 1)
+        et["segments"].append({"id": eid, "start": b["start"], "end": b["end"], "text": txt})
+        prj["bindings"].append({"main": b["id"], "ext": eid})
+    if res["annotations"]:
+        at = projmod.ensure_track(prj, "ann", "annotation", a.foreign_lang, "发音标注")
+        for i, x in enumerate(res["annotations"]):
+            at["segments"].append({"id": "a-%04d" % (i + 1), "start": x["start"], "end": x["end"],
+                                   "text": x["text"], "x": x["x"], "y": x["y"]})
+    projmod.save(prj, a.out)
+    out({"ok": True, "out": a.out, "stats": res["stats"], "segments": len(base)})
+
+
+def cmd_align(a):
+    from .bilingual import merge_bilingual, clean_base
+    proj = projmod.load(a.project)
+    main = projmod.track(proj, a.main or "main")
+    if main is None:
+        raise SystemExit("main track not found")
+    sec = projmod.track(proj, a.foreign) if a.foreign else next(
+        (t for t in proj.get("tracks", []) if t.get("role") == "secondary"), None)
+    if sec is None:
+        raise SystemExit("secondary (foreign) track not found")
+    base = [{"id": s["id"], "start": s["start"], "end": s["end"],
+             "text": clean_base(s.get("text", ""))} for s in main["segments"]]
+    foreign = [{"start": s["start"], "end": s["end"], "text": s.get("text", "")}
+               for s in sec["segments"] if (s.get("text") or "").strip()]
+    res = merge_bilingual(base, foreign, [], base_lang=(main.get("language") or "zh"),
+                          foreign_lang=(sec.get("language") or "ja"), op_limit_ms=int(a.op * 1000))
+    sec["segments"] = []
+    proj["bindings"] = []
+    for i, b in enumerate(base):
+        txt = res["foreign"].get(b["id"], "")
+        if not txt:
+            continue
+        eid = "e-%04d" % (i + 1)
+        sec["segments"].append({"id": eid, "start": b["start"], "end": b["end"], "text": txt})
+        proj["bindings"].append({"main": b["id"], "ext": eid})
+    dst = a.out or a.project
+    projmod.save(proj, dst)
+    out({"ok": True, "out": dst, "stats": res["stats"]})
 
 
 def main(argv=None):
@@ -139,6 +228,14 @@ def main(argv=None):
     sp = sub.add_parser("export"); sp.add_argument("project"); sp.add_argument("--format", default="ass", choices=["ass", "srt"])
     sp.add_argument("--out", required=True); sp.add_argument("--secondary", default="")
     sp.add_argument("--title", default="BiSub"); sp.set_defaults(fn=cmd_export)
+    sp = sub.add_parser("merge")
+    sp.add_argument("--main", required=True); sp.add_argument("--foreign", required=True)
+    sp.add_argument("--main-lang", default="zh"); sp.add_argument("--foreign-lang", default="ja")
+    sp.add_argument("--op", type=float, default=100.0); sp.add_argument("--media", default="")
+    sp.add_argument("--out", required=True); sp.set_defaults(fn=cmd_merge)
+    sp = sub.add_parser("align"); sp.add_argument("project"); sp.add_argument("--out", default="")
+    sp.add_argument("--main", default="main"); sp.add_argument("--foreign", default="")
+    sp.add_argument("--op", type=float, default=100.0); sp.set_defaults(fn=cmd_align)
 
     a = p.parse_args(argv)
     a.fn(a)
