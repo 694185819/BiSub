@@ -218,9 +218,31 @@ def merge_bilingual(base, foreign, annotations=(), base_lang="zh", foreign_lang=
     annotations: [{'start','end','text','x','words'?}]
     Returns {'foreign': {base_id: text}, 'annotations': [...], 'stats': {...}}
     """
-    C = sorted(base, key=lambda x: (x["start"], x["end"]))
-    J = sorted(foreign, key=lambda x: (x["start"], x["end"]))
+    C_all = sorted(base, key=lambda x: (x["start"], x["end"]))
+    J_all = sorted(foreign, key=lambda x: (x["start"], x["end"]))
     A = sorted(annotations, key=lambda x: (x["start"], x["end"]))
+
+    # ---- 片头/片尾歌词（中文 ASS 自带日文歌词行 + 中文译文行）----
+    # 这类源的主轨里同时有「日文歌词行」（含假名）和同起止的「中文译文行」；
+    # 外部日文字幕通常只有一条 ♬～。若把它们当普通台词去配对，会把 ♬～ 拆给好几句、
+    # 并把后面的对话也带歪。这里改为：日文歌词行直接当它自己的日文；同起止的中文译文行
+    # 配同一句日文歌词；不参与和外部日文字幕的 overlap 分组。
+    def _music_only(t):
+        t = (t or "").strip()
+        return bool(t) and re.fullmatch(r"[\s♬♪♫♩♭～~〜\-—–・.。…]+", t) is not None
+
+    lyric_lines = [c for c in C_all if KANA.search(TAG.sub("", c.get("text", "")))]
+    lyric_ids = {c["id"] for c in lyric_lines}
+    lyric_by_time = {}
+    for c in lyric_lines:
+        key = (c["start"], c["end"])
+        prev = lyric_by_time.get(key)
+        # 同一时刻可能有多条日文歌词（如「かお」+ 整句）；给译文行配信息量最大的那条（最长）
+        if prev is None or len(c.get("text", "")) > len(prev.get("text", "")):
+            lyric_by_time[key] = c
+    C = [c for c in C_all if c["id"] not in lyric_ids]
+    J = [j for j in J_all if not _music_only(j.get("text", ""))]
+
     jp_of = {}
     groups = group_pairs(C, J)
     n_11 = n_1n = n_n1 = n_nm = 0
@@ -262,17 +284,26 @@ def merge_bilingual(base, foreign, annotations=(), base_lang="zh", foreign_lang=
             jp_of[c["id"]] = cands[0]["text"]
             used[cands[0]["text"]] += 1
 
-    # OP/ED: base cue is Japanese lyrics -> reuse base text
-    if op_limit_ms and foreign_lang.startswith("ja"):
-        for c in C:
-            if c["start"] > op_limit_ms:
-                continue
-            cn_txt = TAG.sub("", c["text"])
-            if not KANA.search(cn_txt):
-                continue
-            jp = jp_of.get(c["id"])
-            if not jp or difflib.SequenceMatcher(None, jp, cn_txt, autojunk=False).ratio() < 0.5:
-                jp_of[c["id"]] = cn_txt
+    # 自带日文歌词行（opjp / edjp 之类，含假名）：它自己就是日文，不走「借外字」逻辑；
+    # 同起止的中文译文行（opcn / edcn）配同一句日文歌词（不再受 100 秒 op_limit 限制）。
+    for c in lyric_lines:
+        jp_of[c["id"]] = c["text"]
+    for c in C:
+        lc = lyric_by_time.get((c["start"], c["end"]))
+        if lc is not None:
+            jp_of[c["id"]] = lc["text"]
+
+    # 同时刻同文本的重复行（如英文歌词 "Let's sing!" 的 opjp / opcn 两份 · 无假名没被认成 lyric）：
+    # 这类是纯英文歌词，直接把自己的文本当作日文（日文歌词栏显示同一句英文）。
+    from collections import defaultdict as _dd
+    _by_tt = _dd(list)
+    for _c in C:
+        _by_tt[(_c["start"], _c["end"], (_c.get("text") or "").strip())].append(_c)
+    for _grp in _by_tt.values():
+        _t = _grp[0].get("text", "")
+        if len(_grp) > 1 and not KANA.search(_t) and not KANJI.search(_t):
+            for _c in _grp:
+                jp_of[_c["id"]] = _c["text"]
 
     # annotations attach to the nearest base cue
     ann_out = []
@@ -284,6 +315,7 @@ def merge_bilingual(base, foreign, annotations=(), base_lang="zh", foreign_lang=
         x = ann_x(a, jp_of.get(c["id"], ""), None)
         ann_out.append({"start": c["start"], "end": c["end"], "text": a["text"], "x": x, "y": ANN_Y})
 
-    stats = {"base": len(C), "foreign_in": len(J), "foreign_out": len(jp_of), "annotations": len(ann_out),
+    stats = {"base": len(C_all), "foreign_in": len(J_all), "foreign_out": len(jp_of), "annotations": len(ann_out),
+             "lyrics": len(lyric_lines), "music_only_foreign": len(J_all) - len(J),
              "1:1": n_11, "1:N": n_1n, "N:1": n_n1, "N:M": n_nm}
     return {"foreign": jp_of, "annotations": ann_out, "stats": stats}
