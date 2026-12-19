@@ -80,6 +80,7 @@ export default function App() {
   const [lang, setLang] = useState('ja')
   const [recipe, setRecipe] = useState('raw')
   const [onlyDiff, setOnlyDiff] = useState(true)
+  const [bilingualView, setBilingualView] = useState(false)
   const [hotwords, setHotwords] = useState('コルシカ,ウォリック,トワイライツ,ノーマル,タグ付き')
   const [models, setModels] = useState<any[]>([])
   const [relisten, setRelisten] = useState<{ results: any[] } | null>(null)
@@ -96,6 +97,8 @@ export default function App() {
   const projectRef = useRef<Project | null>(null)
   const dragRef = useRef<{ segId: string; edge: 'start' | 'end' } | null>(null)
   const activeTrackRef = useRef('main')
+  const seekRef = useRef<(ms: number) => void>(() => {})
+  const pendingSeekRef = useRef<number | null>(null)
 
   useEffect(() => { projectRef.current = project }, [project])
   useEffect(() => { activeTrackRef.current = activeTrack }, [activeTrack])
@@ -122,6 +125,14 @@ export default function App() {
   const needsProxy = !!media && /\.(m2ts|m2t|ts|mkv|avi|mov|wmv|flv)$/i.test(media.path) && !proxy
 
   const activeSeg = useMemo(() => segs.find((s) => currentMs >= s.start && currentMs < s.end), [segs, currentMs])
+  const extTrack = useMemo(() => project?.tracks.find((t) => t.role === 'secondary'), [project])
+  const extByStart = useMemo(() => {
+    const m = new Map<number, Seg>()
+    for (const s of extTrack?.segments || []) if (!m.has(s.start)) m.set(s.start, s)
+    return m
+  }, [extTrack])
+  const activeMainSeg = useMemo(() => mainTrack?.segments.find((s) => currentMs >= s.start && currentMs < s.end), [mainTrack, currentMs])
+  const activePreviewExt = useMemo(() => extTrack?.segments.find((s) => currentMs >= s.start && currentMs < s.end), [extTrack, currentMs])
 
   const pushHistory = useCallback((p: Project) => {
     setHistory((h) => { const nh = h.slice(0, hip + 1); nh.push(JSON.parse(JSON.stringify(p))); return nh.slice(-50) })
@@ -322,6 +333,12 @@ export default function App() {
         if (payload?.media) await openMediaPath(payload.media)
         if (payload?.project) await openProjectPath(payload.project)
         if (payload?.sub) await importSubtitlePath(payload.sub)
+        if (payload?.bilingual) setBilingualView(true)
+        if (payload?.at) {
+          const ms = Number(payload.at)
+          pendingSeekRef.current = ms
+          setTimeout(() => { if (pendingSeekRef.current === ms) seekRef.current(ms) }, 1200)
+        }
       } catch (e: any) { setErr(String(e)) }
     })
   }, [openMediaPath, openProjectPath, importSubtitlePath])
@@ -441,12 +458,17 @@ export default function App() {
     setSelected([])
   }, [selected, activeTrack, mutate])
 
-  const seek = useCallback((ms: number) => {
+  const applySeek = useCallback((ms: number) => {
     const v = videoRef.current
     if (v) { try { v.currentTime = ms / 1000 } catch (e) { /* ignore */ } }
     curRef.current = ms
     setCurrentMs(ms)
   }, [])
+  const seek = useCallback((ms: number) => {
+    pendingSeekRef.current = null
+    applySeek(ms)
+  }, [applySeek])
+  useEffect(() => { seekRef.current = applySeek }, [applySeek])
 
   // --- waveform rendering ---
   const draw = useCallback(() => {
@@ -596,11 +618,24 @@ export default function App() {
     } else { selAnchor.current = id; setSelected([id]) }
   }
 
-  const updateSeg = (id: string, patch: Partial<Seg>, snap = true) => {
+  const updateSeg = (id: string, patch: Partial<Seg>, snap = true, trackId?: string) => {
     mutate((p) => {
-      const t = p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
+      const tid = trackId || activeTrack
+      const t = p.tracks.find((x) => x.id === tid) || p.tracks[0]
       const s = t?.segments.find((x) => x.id === id)
-      if (s) Object.assign(s, patch)
+      if (!s) return
+      if (patch.text !== undefined && patch.text !== s.text) {
+        if (!p.overrides) p.overrides = []
+        const ovs = p.overrides
+        const i = ovs.findIndex((o: any) => o.track === t.id && o.start === s.start)
+        if (i >= 0) {
+          ovs[i].new = patch.text
+          if (ovs[i].old === patch.text) ovs.splice(i, 1)
+        } else {
+          ovs.push({ track: t.id, start: s.start, old: s.text, new: patch.text })
+        }
+      }
+      Object.assign(s, patch)
     }, snap)
   }
 
@@ -662,11 +697,17 @@ export default function App() {
           <div className="player">
             {media ? (
               <>
-                <video ref={videoRef} src={mediaUrl || undefined} controls={false} onTimeUpdate={(e) => { const ms = Math.round((e.target as HTMLVideoElement).currentTime * 1000); curRef.current = ms; if (!playingRef.current) setCurrentMs(ms) }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} style={{ width: '100%', maxHeight: '100%' }} />
+                <video ref={videoRef} src={mediaUrl || undefined} controls={false} onLoadedMetadata={() => { const ms = pendingSeekRef.current; if (ms != null) applySeek(ms) }} onTimeUpdate={(e) => { const ms = Math.round((e.target as HTMLVideoElement).currentTime * 1000); curRef.current = ms; if (!playingRef.current) setCurrentMs(ms) }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} style={{ width: '100%', maxHeight: '100%' }} />
                 {needsProxy && (
                   <div className="placeholder" style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,13,0.9)' }}>
                     <div>该格式（{media.path.split('.').pop()}）浏览器内核无法直接播放</div>
                     <button className="primary" onClick={makeProxy} disabled={!!busy}>生成播放代理（FFmpeg 流拷贝，约 20–60 秒）</button>
+                  </div>
+                )}
+                {media && (activeMainSeg?.text || activePreviewExt?.text) && (
+                  <div className="suboverlay">
+                    {activeMainSeg?.text && <div className="sub-main">{activeMainSeg.text}</div>}
+                    {activePreviewExt?.text && <div className="sub-ext">{activePreviewExt.text}</div>}
                   </div>
                 )}
               </>
@@ -702,6 +743,7 @@ export default function App() {
             <button onClick={deleteSelected} disabled={!selected.length}>删除所选</button>
             <button onClick={undo} disabled={hip <= 0}>撤销</button>
             <button onClick={redo} disabled={hip >= history.length - 1}>重做</button>
+            <button onClick={() => setBilingualView((v) => !v)} disabled={!extTrack} title="主轨/副轨并排编辑">{bilingualView ? '单轨视图' : '双语双列'}</button>
           </div>
 
           <div className="list">
@@ -709,6 +751,34 @@ export default function App() {
               <div className="empty">打开媒体后，可导入字幕（SRT / ASS）或用「ASR 转写整集」生成字幕。</div>
             ) : segs.length === 0 ? (
               <div className="empty">还没有字幕。导入 SRT/ASS，或点「ASR 转写整集」。</div>
+            ) : bilingualView && mainTrack && extTrack ? (
+              <table className="cues">
+                <thead>
+                  <tr>
+                    <th style={{ width: 46 }}>#</th>
+                    <th style={{ width: 104 }}>开始</th>
+                    <th style={{ width: 104 }}>结束</th>
+                    <th>主轨 · {mainTrack.name || '主轨'}（{mainTrack.language}）</th>
+                    <th>副轨 · {extTrack.name || '副轨'}（{extTrack.language}）</th>
+                    <th style={{ width: 34 }} />
+                  </tr>
+                </thead>
+                <tbody>
+                  {mainTrack.segments.map((s, i) => {
+                    const e = extByStart.get(s.start)
+                    return (
+                      <tr key={s.id} className={(selected.includes(s.id) ? 'sel ' : '') + (activeMainSeg?.id === s.id ? 'cur' : '')} onClick={(ev) => { setSelected([s.id]); seek(s.start) }}>
+                        <td className="idx">{i + 1}</td>
+                        <td className="tin" style={{ fontFamily: 'Consolas,monospace' }}>{fmtShort(s.start)}</td>
+                        <td className="tin" style={{ fontFamily: 'Consolas,monospace' }}>{fmtShort(s.end)}</td>
+                        <td><input className="ttext" key={s.id + '|' + s.text} defaultValue={s.text} onBlur={(ev) => updateSeg(s.id, { text: ev.target.value })} /></td>
+                        <td><input className="ttext" key={(e?.id || '') + '|' + (e?.text || '')} defaultValue={e?.text || ''} disabled={!e} onBlur={(ev) => { if (e) updateSeg(e.id, { text: ev.target.value }, true, extTrack.id) }} /></td>
+                        <td><button style={{ padding: '2px 6px' }} onClick={(ev) => { ev.stopPropagation(); seek(s.start) }} title="跳到本句">▶</button></td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
             ) : (
               <table className="cues">
                 <thead>

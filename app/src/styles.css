@@ -39,6 +39,12 @@ button.warn { background: #6a4a14; border-color: #a8781f; }
 .left { width: 40%; min-width: 360px; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
 .player { flex: 1; min-height: 0; background: #000; display: flex; align-items: center; justify-content: center; position: relative; }
 .player video { max-width: 100%; max-height: 100%; background: #000; }
+.suboverlay {
+  position: absolute; left: 0; right: 0; bottom: 10px; display: flex; flex-direction: column;
+  align-items: center; gap: 2px; pointer-events: none; padding: 0 14px; text-align: center;
+}
+.sub-main { color: #fff; font-size: 26px; font-weight: 700; line-height: 1.28; text-shadow: 0 2px 4px #000, 0 0 7px #000; }
+.sub-ext { color: #ffe9a8; font-size: 16px; line-height: 1.28; text-shadow: 0 1px 3px #000, 0 0 6px #000; }
 .player .placeholder { color: var(--dim); text-align: center; padding: 24px; line-height: 1.9; }
 .mediabar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--bg2); border-top: 1px solid var(--line); }
 .clock { font-family: Consolas, monospace; color: var(--accent2); min-width: 96px; }

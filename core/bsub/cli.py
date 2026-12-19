@@ -227,6 +227,20 @@ def cmd_align(a):
         eid = "e-%04d" % (i + 1)
         sec["segments"].append({"id": eid, "start": b["start"], "end": b["end"], "text": txt})
         proj["bindings"].append({"main": b["id"], "ext": eid})
+    # re-apply manual overrides (human edits must survive re-alignment)
+    applied = 0
+    by_start = {}
+    for t in proj.get("tracks", []):
+        by_start[t["id"]] = {int(s["start"]): s for s in t.get("segments", [])}
+    for ov in proj.get("overrides", []):
+        t = by_start.get(ov.get("track"))
+        if not t:
+            continue
+        s = t.get(int(ov.get("start", -1)))
+        if s is not None and ov.get("new") is not None:
+            s["text"] = ov["new"]
+            applied += 1
+    res["stats"]["overrides_applied"] = applied
     dst = a.out or a.project
     projmod.save(proj, dst)
     out({"ok": True, "out": dst, "stats": res["stats"]})

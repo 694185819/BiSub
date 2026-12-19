@@ -38,9 +38,13 @@ I:\BiSub\
       → 结构类（空文本/重叠/重复文字/时长<=0）+ ASR 类（未识别/与识别不符）
 - [x] M5 预处理链（第一版）：`recipe` = `raw | loudnorm | denoise | loudnorm+denoise`（FFmpeg 滤镜，独立缓存）；
       界面可选；A/B 实测：干净对白上 raw 不差、loudnorm 会改变 VAD 分段，默认 raw（噪声/音乐重素材再试）
+- [x] 双语双列视图：主轨/副轨并排编辑（按 start 配对），顶栏「双语双列 / 单轨视图」切换
+- [x] 画面字幕叠加预览：播放/跳转时在视频底部显示 主轨（大）+ 副轨（黄小字）
+- [x] overrides 回灌：改文本时自动记 `overrides {track,start,old,new}`；`bsub align` 重新对齐后自动套回
+- [x] 媒体协议支持 HTTP Range（206）→ 视频可定点 seek（修了「点时间轴/点击行跳转没反应」的根因）
 - [ ] M2+++ 时间轴修正开关（按词级时间码修起止）、"待定"标记、跨条串行提示
-- [ ] M3+ 多行波形、双语双列并排与绑定联动
-- [ ] M4++ overrides 回灌（人工修改在重新对齐时保留）、patch 的界面按钮
+- [ ] M3+ 多行波形、绑定联动（拖动时间轴时主副轨一起动）
+- [ ] M4++ patch 界面按钮（核心 CLI 已有）、校对结果面板
 - [ ] M5+ 人声分离（Demucs）/中置声道、A/B 面板、本机校准
 - [ ] M6 打包：electron-builder 出安装包；Python/FFmpeg/模型按需
 
@@ -74,6 +78,7 @@ electron . --open <media>          # 启动时打开媒体
 electron . --sub <srt|ass>         # 启动时导入字幕
 electron . --project <*.bsub.json> # 启动时打开工程
 electron . --shot <png> --shot-delay 9000   # 自动截图后退出（窗口缩略图方式，含被遮挡窗口）
+electron . --project <p.json> --bilingual 1 --seek 95000   # 打开即双语双列 + 跳到 95s（演示/截图用）
 ```
 
 ## 运行（开发）

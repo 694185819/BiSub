@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, Menu, desktopCapturer } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
+const { Readable } = require('node:stream')
 const { pathToFileURL } = require('node:url')
 const { spawn } = require('node:child_process')
 
@@ -57,7 +58,8 @@ function createWindow() {
   }
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' } })
   win.webContents.once('did-finish-load', () => {
-    const payload = { media: argValue('--open'), sub: argValue('--sub'), project: argValue('--project') }
+    const payload = { media: argValue('--open'), sub: argValue('--sub'), project: argValue('--project'),
+      bilingual: argValue('--bilingual') === '1', at: argValue('--seek') }
     if (payload.media || payload.sub || payload.project) {
       setTimeout(() => win.webContents.send('open-path', payload), 400)
     }
@@ -86,12 +88,40 @@ function createWindow() {
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null)
+  const MIME = {
+    '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
+    '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
+    '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.flac': 'audio/flac',
+    '.m2ts': 'video/mp2t', '.ts': 'video/mp2t',
+  }
   protocol.handle('bsub-media', (request) => {
     try {
       const u = new URL(request.url)
       const p = decodeURIComponent(u.searchParams.get('p') || '')
       if (!p) return new Response('bad request', { status: 400 })
-      return net.fetch(pathToFileURL(p).toString(), { bypassCustomProtocolHandlers: true })
+      if (!fs.existsSync(p)) return new Response('not found', { status: 404 })
+      const stat = fs.statSync(p)
+      const mime = MIME[path.extname(p).toLowerCase()] || 'application/octet-stream'
+      const range = request.headers.get('range')
+      if (range) {
+        const m = /bytes=(\d*)-(\d*)/.exec(range)
+        let start = 0, end = stat.size - 1
+        if (m) {
+          if (m[1] === '' && m[2] !== '') { start = Math.max(0, stat.size - parseInt(m[2], 10)); end = stat.size - 1 }
+          else { start = parseInt(m[1] || '0', 10); end = m[2] ? parseInt(m[2], 10) : stat.size - 1 }
+        }
+        end = Math.min(end, stat.size - 1)
+        if (start > end || start >= stat.size) return new Response('range not satisfiable', { status: 416, headers: { 'Content-Range': 'bytes */' + stat.size } })
+        const stream = fs.createReadStream(p, { start, end })
+        return new Response(Readable.toWeb(stream), { status: 206, headers: {
+          'Content-Range': 'bytes ' + start + '-' + end + '/' + stat.size, 'Accept-Ranges': 'bytes',
+          'Content-Length': String(end - start + 1), 'Content-Type': mime, 'Cache-Control': 'no-store',
+        } })
+      }
+      const stream = fs.createReadStream(p)
+      return new Response(Readable.toWeb(stream), { status: 200, headers: {
+        'Content-Length': String(stat.size), 'Accept-Ranges': 'bytes', 'Content-Type': mime,
+      } })
     } catch (e) {
       return new Response(String(e), { status: 500 })
     }
