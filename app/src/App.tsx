@@ -8,7 +8,7 @@ declare global {
 }
 
 type Seg = { id: string; start: number; end: number; text: string; words?: any[] }
-type Track = { id: string; role: string; language: string; name: string; segments: Seg[] }
+type Track = { id: string; role: string; language: string; name: string; segments: Seg[]; source?: string }
 type Project = {
   version: number
   media: { path?: string; audioTrack?: number; duration?: number; proxy?: string }
@@ -86,7 +86,8 @@ export default function App() {
   const [hotwords, setHotwords] = useState('コルシカ,ウォリック,トワイライツ,ノーマル,タグ付き')
   const [models, setModels] = useState<any[]>([])
   const [relisten, setRelisten] = useState<{ results: any[] } | null>(null)
-  const [qaRes, setQaRes] = useState<any[] | null>(null)
+  const [qaRes, setQaRes] = useState<any | null>(null)
+  const [patchInfo, setPatchInfo] = useState<any | null>(null)
   const [history, setHistory] = useState<Project[]>([])
   const [hip, setHip] = useState(-1)
   const [proxy, setProxy] = useState<string | null>(null)
@@ -277,14 +278,15 @@ export default function App() {
           if (!mt) { mt = { id: 'main', role: 'main', language: mainLang, name: '主轨', segments: [] }; next.tracks.unshift(mt) }
           mt.language = mainLang
           mt.segments = toSegs(mainSegs, 'm')
+          mt.source = p
         }
         if (extSegs.length) {
           next.tracks = next.tracks.filter((t) => t.id !== 'ext-1')
-          next.tracks.push({ id: 'ext-1', role: 'secondary', language: extLang, name: '副轨', segments: toSegs(extSegs, 'e') })
+          next.tracks.push({ id: 'ext-1', role: 'secondary', language: extLang, name: '副轨', segments: toSegs(extSegs, 'e'), source: p })
         }
         if (anns.length) {
           next.tracks = next.tracks.filter((t) => t.id !== 'ann')
-          next.tracks.push({ id: 'ann', role: 'annotation', language: extLang, name: '发音标注', segments: anns.map((a, i) => ({ id: `a-${PAD(i + 1, 4)}`, start: a.start, end: a.end, text: a.text, x: a.x ?? 960, y: a.y ?? 1050 })) })
+          next.tracks.push({ id: 'ann', role: 'annotation', language: extLang, name: '发音标注', source: p, segments: anns.map((a, i) => ({ id: `a-${PAD(i + 1, 4)}`, start: a.start, end: a.end, text: a.text, x: a.x ?? 960, y: a.y ?? 1050, ...(a.words ? { words: a.words } : {}) })) })
         }
         needAlign = extSegs.length > 0 && (next.tracks.find((t) => t.id === 'main')?.segments?.length || 0) > 0 && role !== 'auto'
         return next
@@ -406,17 +408,53 @@ export default function App() {
     } catch (e: any) { setErr(String(e)) } finally { setBusy('') }
   }, [project, selected, lang, model, hotwords, recipe])
 
-  const runQa = useCallback(async () => {
+  const runQa = useCallback(async (withAsr = false) => {
     const pr = projectRef.current
     if (!pr) return
     setBusy('检查中…'); setErr('')
     try {
       const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-qa.json'
       await window.bsub.writeFile(tmp, JSON.stringify(pr))
-      const r = await window.bsub.runCore(['qa', tmp, '--track', activeTrack])
+      const args = ['qa', tmp, '--track', activeTrack]
+      if (withAsr) {
+        const ids = selectedRef.current
+        if (!ids.length) { setBusy('先选中要校对的行，再点「校对(识别)」'); return }
+        args.push('--asr', '--ids', ids.join(','), '--model', model, '--lang', lang, '--recipe', recipe)
+      }
+      const r = await window.bsub.runCore(args)
       if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
-      setQaRes(r.json.structural || [])
-      setBusy('检查完成：' + ((r.json.structural || []).length) + ' 条问题')
+      setQaRes({ structural: r.json.structural || [], asr: r.json.asr || null })
+      setBusy('检查完成：结构 ' + ((r.json.structural || []).length) + ' 条' + (r.json.asr ? ' · 识别 ' + r.json.asr.length + ' 条' : ''))
+    } catch (e: any) { setErr(String(e)); setBusy('') }
+  }, [activeTrack, model, lang, recipe])
+
+  const applyHeard = useCallback((f: any) => {
+    mutate((p) => {
+      const t = p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
+      const s = t.segments.find((x) => x.id === f.id)
+      if (s && f.heard) s.text = f.heard
+    })
+    setQaRes((q: any) => q ? { ...q, asr: (q.asr || []).filter((x: any) => x.id !== f.id) } : q)
+  }, [activeTrack, mutate])
+
+  const runPatch = useCallback(async (write: boolean) => {
+    const pr = projectRef.current
+    if (!pr) return
+    const tr = pr.tracks.find((t) => t.id === activeTrack) || pr.tracks[0]
+    const target = tr?.source
+    if (!target) { setBusy('这个工程没记录原字幕文件（用「导入字幕」从 ASS 进来才记录）'); return }
+    setBusy(write ? '回写原 ASS…' : '回写预览…'); setErr('')
+    try {
+      const temp = pathsRef.current?.temp || 'C:/Windows/Temp'
+      const tmp = temp + '/bisub-patch.json'
+      await window.bsub.writeFile(tmp, JSON.stringify(pr))
+      const style = tr.role === 'annotation' ? '发音标注' : tr.language === 'zh' ? '中文' : tr.language === 'ja' ? '日文' : (tr.name || '')
+      const args = ['patch', target, '--project', tmp, '--track', tr.id, '--style', style]
+      if (write) args.push('--write')
+      const r = await window.bsub.runCore(args)
+      if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
+      if (write) { setPatchInfo(null); setBusy('已回写原 ASS' + (r.json.backup ? '（备份：' + r.json.backup + '）' : '（无改动）')) }
+      else setPatchInfo({ ...r.json, style })
     } catch (e: any) { setErr(String(e)); setBusy('') }
   }, [activeTrack])
 
@@ -588,7 +626,7 @@ export default function App() {
     // waveform: max of the peak buckets covered by each pixel
     const n = pk.peaks.length
     const top = rulerH
-    const inner = h - rulerH - 20
+    const inner = h - rulerH - 28
     const mid = top + inner / 2
     const bhMax = inner / 2 * 0.92
     ctx.fillStyle = '#4a7ec7'
@@ -601,19 +639,26 @@ export default function App() {
       ctx.fillRect(x, mid - bh, 1, bh * 2)
     }
 
-    // cue blocks (selected brighter) + boundary ticks inside the view
-    const t = (mk.project?.tracks || []).find((x: any) => x.id === mk.activeTrack) || mk.project?.tracks?.[0]
+    // two-lane cue blocks: main (top lane) + secondary (lower lane); active track brighter
+    const trs = mk.project?.tracks || []
+    const laneTracks = [trs.find((x: any) => x.role === 'main'), trs.find((x: any) => x.role === 'secondary')].filter(Boolean)
     const selIds: string[] = mk.selected || []
-    for (const s of t?.segments || []) {
-      if (s.end < v.s || s.start > v.e) continue
-      const x0 = xOf(s.start), x1 = xOf(s.end)
-      const isSel = selIds.includes(s.id)
-      ctx.fillStyle = isSel ? 'rgba(242,184,75,0.55)' : 'rgba(242,184,75,0.22)'
-      ctx.fillRect(Math.max(0, x0), h - 16, Math.max(1, Math.min(w, x1) - Math.max(0, x0)), 14)
-      ctx.fillStyle = isSel ? '#ffd166' : 'rgba(242,184,75,0.5)'
-      if (x0 >= 0 && x0 <= w) ctx.fillRect(Math.round(x0), top, 1, h - top)
-      if (x1 >= 0 && x1 <= w) ctx.fillRect(Math.round(x1), top, 1, h - top)
-    }
+    laneTracks.forEach((tt: any, li: number) => {
+      const y = h - 14 - li * 10
+      const isActive = tt.id === mk.activeTrack
+      for (const s of tt.segments || []) {
+        if (s.end < v.s || s.start > v.e) continue
+        const x0 = xOf(s.start), x1 = xOf(s.end)
+        const isSel = isActive && selIds.includes(s.id)
+        ctx.fillStyle = isSel ? 'rgba(242,184,75,0.55)' : isActive ? 'rgba(242,184,75,0.24)' : 'rgba(130,180,140,0.4)'
+        ctx.fillRect(Math.max(0, x0), y, Math.max(1, Math.min(w, x1) - Math.max(0, x0)), 7)
+        if (isActive) {
+          ctx.fillStyle = isSel ? '#ffd166' : 'rgba(242,184,75,0.5)'
+          if (x0 >= 0 && x0 <= w) ctx.fillRect(Math.round(x0), top, 1, h - top)
+          if (x1 >= 0 && x1 <= w) ctx.fillRect(Math.round(x1), top, 1, h - top)
+        }
+      }
+    })
 
     // playhead
     const px = xOf(curRef.current)
@@ -895,6 +940,7 @@ export default function App() {
         <button onClick={saveProject} disabled={!project}>保存工程</button>
         <button onClick={() => doExport('srt')} disabled={!track || !segs.length}>导出 SRT</button>
         <button onClick={() => doExport('ass')} disabled={!track || !segs.length}>导出 ASS</button>
+        <button onClick={() => runPatch(false)} disabled={!project || !track?.source} title="把当前轨的文本按行回写到导入时的 ASS（先预览，确认后自动备份）">回写原ASS</button>
         <span className="spacer" />
         <select value={lang} onChange={(e) => setLang(e.target.value)} title="识别语言">
           {['ja', 'zh', 'en', 'ko'].map((l) => <option key={l} value={l}>{l}</option>)}
@@ -907,6 +953,7 @@ export default function App() {
           <option value="loudnorm">响度归一</option>
           <option value="denoise">降噪</option>
           <option value="loudnorm+denoise">响度+降噪</option>
+          <option value="center">中置声道 (5.1)</option>
         </select>
         <button className="primary" onClick={runASR} disabled={!media || !!busy} title="对整段媒体跑 ASR，覆盖主轨">ASR 转写整集</button>
         <button className="primary" onClick={() => relistenSel('per-cue')} disabled={!project || !selected.length || !!busy}>重听所选</button>
@@ -972,7 +1019,8 @@ export default function App() {
             <button onClick={undo} disabled={hip <= 0}>撤销</button>
             <button onClick={redo} disabled={hip >= history.length - 1}>重做</button>
             <button onClick={() => setBilingualView((v) => !v)} disabled={!extTrack} title="主轨/副轨并排编辑">{bilingualView ? '单轨视图' : '双语双列'}</button>
-            <button onClick={runQa} disabled={!project} title="结构检查：空文本 / 重叠 / 重复文字 / 时长<=0">检查</button>
+            <button onClick={() => runQa(false)} disabled={!project} title="结构检查：空文本 / 重叠 / 重复文字 / 时长<=0">检查</button>
+            <button onClick={() => runQa(true)} disabled={!project || !selected.length} title="对选中的行做 ASR 校对（未识别 / 与识别不符）">校对(识别)</button>
           </div>
 
           <div className="list">
@@ -1036,15 +1084,41 @@ export default function App() {
 
           {qaRes && (
             <div className="relisten">
-              <h3>结构检查（{qaRes.length} 条问题）
+              <h3>检查结果（结构 {qaRes.structural.length} 条{qaRes.asr ? ` · 识别 ${qaRes.asr.length} 条` : ''}）
                 <button style={{ marginLeft: 10 }} onClick={() => setQaRes(null)}>关闭</button>
               </h3>
-              {qaRes.length === 0 && <div style={{ color: 'var(--dim)' }}>没有发现问题。</div>}
-              {qaRes.map((f: any) => (
+              {qaRes.structural.length === 0 && <div style={{ color: 'var(--dim)' }}>结构检查没有发现问题。</div>}
+              {qaRes.structural.map((f: any) => (
                 <div className="rrow" key={f.id} style={{ cursor: 'pointer' }} onClick={() => { setSelected([f.id]); seek(f.start) }}>
                   <span className="tag">{f.id} · {fmt(f.start)}</span>
                   <span className="old">{f.text}</span>
                   <span className="new" style={{ color: '#e0b36a' }}>{f.issues.join(' / ')}</span>
+                </div>
+              ))}
+              {(qaRes.asr || []).map((f: any) => (
+                <div className="rrow" key={'asr-' + f.id}>
+                  <span className="tag">{f.id} · {fmt(f.start)}</span>
+                  <span className="old">{f.text}</span>
+                  <span className="new">{f.heard || '（无）'}</span>
+                  <span className="conf">{Math.round((f.similarity || 0) * 100)}%</span>
+                  <button onClick={() => applyHeard(f)} disabled={!f.heard}>采用</button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {patchInfo && (
+            <div className="relisten">
+              <h3>回写原 ASS 预览：{patchInfo.changed?.length || 0} 行将修改（样式 {patchInfo.style}）
+                <button style={{ marginLeft: 10 }} onClick={() => setPatchInfo(null)}>取消</button>
+                <button className="primary" style={{ marginLeft: 6 }} onClick={() => runPatch(true)}>确认写入（自动备份）</button>
+              </h3>
+              <div style={{ color: 'var(--dim)', fontSize: 11 }}>{track?.source} ｜ 跳过 {patchInfo.skipped?.length || 0} ｜ 文件有而工程无 {patchInfo.missing?.length || 0}</div>
+              {(patchInfo.changed || []).slice(0, 40).map((c: any, i: number) => (
+                <div className="rrow" key={c.start + '-' + i}>
+                  <span className="tag">{fmt(c.start)}</span>
+                  <span className="old">{c.old}</span>
+                  <span className="new">{c.new}</span>
                 </div>
               ))}
             </div>

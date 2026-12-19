@@ -69,6 +69,8 @@ RECIPES = {
     "loudnorm": "loudnorm=I=-16:TP=-1.5:LRA=11",
     "denoise": "highpass=f=80,afftdn=nf=-25",
     "loudnorm+denoise": "highpass=f=80,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11",
+    # 5.1 sources: take the centre channel (dialog) only: FL,FR,FC,LFE,BL,BR -> c2
+    "center": "pan=mono|c0=c2",
 }
 
 

@@ -83,6 +83,19 @@ function createWindow() {
         app.quit()
       }, delay)
     }
+    if (argValue('--selftest-patch') === '1') {
+      const wcp = win.webContents
+      setTimeout(async () => {
+        try {
+          const ok = await wcp.executeJavaScript('(() => { const b = [...document.querySelectorAll("button")].find((x) => x.textContent === "回写原ASS"); if (b) b.click(); return !!b })()')
+          await new Promise((r) => setTimeout(r, 2500))
+          const t = await wcp.executeJavaScript('(() => { const h = document.querySelector(".relisten h3"); return h ? h.innerText : null })()')
+          const n = await wcp.executeJavaScript('document.querySelectorAll(".relisten .rrow").length')
+          console.log('[selftest-patch] clicked=' + ok + ' rows=' + n + ' | ' + JSON.stringify(t))
+        } catch (e) { console.log('[selftest-patch] ERR ' + e) }
+        app.quit()
+      }, 6500)
+    }
     if (argValue('--selftest') === '1') {
       const wc = win.webContents
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -112,7 +125,9 @@ function createWindow() {
           await read('before')
           const rect = await wc.executeJavaScript('(() => { const r = document.querySelector("canvas.wave").getBoundingClientRect(); return [r.left, r.top, r.width, r.height] })()')
           console.log('[selftest] rect ' + JSON.stringify(rect))
-          click(900, 163, 'left')
+          const rowr = await wc.executeJavaScript('(() => { const r = document.querySelector("table.cues tbody tr").getBoundingClientRect(); return [r.left, r.top, r.width, r.height] })()')
+          console.log('[selftest] rowrect ' + JSON.stringify(rowr))
+          click(rowr[0] + rowr[2] * 0.6, rowr[1] + rowr[3] / 2, 'left')
           await sleep(500)
           await read('after-row-click')
           const v = await wc.executeJavaScript('(() => { const e = document.querySelector(".wavehint").innerText; const m = e.match(/视窗 ([0-9:.]+)–([0-9:.]+)/); return m ? [m[1], m[2]] : null })()')

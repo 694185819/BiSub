@@ -28,7 +28,13 @@ body {
 button, select {
   background: var(--bg3); color: var(--text); border: 1px solid var(--line);
   border-radius: 6px; padding: 5px 10px; font-size: 12px; cursor: pointer;
+  white-space: nowrap;
 }
+.topbar { gap: 6px; padding: 6px 10px; }
+.topbar button, .topbar select { padding: 4px 8px; }
+.trackbar { flex-wrap: wrap; gap: 6px; }
+.trackbar button { padding: 3px 7px; font-size: 11.5px; }
+.trackbar select { padding: 3px 6px; }
 button:hover { border-color: var(--accent); }
 button:disabled { opacity: .45; cursor: default; }
 button.primary { background: #274b85; border-color: #3c69b0; }

@@ -227,6 +227,18 @@ def cmd_align(a):
         eid = "e-%04d" % (i + 1)
         sec["segments"].append({"id": eid, "start": b["start"], "end": b["end"], "text": txt})
         proj["bindings"].append({"main": b["id"], "ext": eid})
+    # annotation track: re-attach to the nearest aligned main cue (times = cue times), recompute x if possible
+    from .bilingual import ann_x
+    ann_track = next((t for t in proj.get("tracks", []) if t.get("role") == "annotation"), None)
+    if ann_track and ann_track.get("segments") and base:
+        jtxt = {b["id"]: res["foreign"].get(b["id"], "") for b in base}
+        for an in ann_track["segments"]:
+            mid = (an["start"] + an["end"]) / 2
+            c = min(base, key=lambda x: abs((x["start"] + x["end"]) / 2 - mid))
+            an["start"] = c["start"]
+            an["end"] = c["end"]
+            if an.get("words"):
+                an["x"] = ann_x(an, jtxt.get(c["id"], ""), None)
     # re-apply manual overrides (human edits must survive re-alignment)
     applied = 0
     by_start = {}
