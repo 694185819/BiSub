@@ -16,6 +16,59 @@ def speech_intervals(project, track_id="main"):
     return [(int(x["start"]) * 1000 // sr, int(x["end"]) * 1000 // sr) for x in ts]
 
 
+def sync_offset(project, track_id="main", search_ms=3000, step_ms=50):
+    """Find a global constant offset that best aligns the cue track to VAD speech intervals.
+
+    ffsubsync/alass-style idea: score = how much of the (shifted) subtitle time lands on speech.
+    Returns {'shift': best_ms, 'score': best_overlap_ms, 'score0': overlap at 0, 'total': cue_ms}.
+    """
+    ints = speech_intervals(project, track_id)
+    t = None
+    for tr in project.get("tracks", []):
+        if tr["id"] == track_id:
+            t = tr
+            break
+    if t is None:
+        raise ValueError("track not found: %s" % track_id)
+    cues = sorted((int(s["start"]), int(s["end"])) for s in t["segments"])
+    if not cues or not ints:
+        return {"shift": 0, "score": 0, "score0": 0, "total": 0}
+
+    def score(d):
+        total = 0
+        j = 0
+        for a, b in cues:
+            a += d
+            b += d
+            while j < len(ints) and ints[j][1] <= a:
+                j += 1
+            k = j
+            while k < len(ints) and ints[k][0] < b:
+                total += max(0, min(b, ints[k][1]) - max(a, ints[k][0]))
+                k += 1
+        return total
+
+    best_d, best_s = 0, score(0)
+    for d in range(-int(search_ms), int(search_ms) + 1, max(1, int(step_ms))):
+        sc = score(d)
+        if sc > best_s:
+            best_d, best_s = d, sc
+    total = sum(b - a for a, b in cues)
+    return {"shift": best_d, "score": best_s, "score0": score(0), "total": total}
+
+
+def apply_offset(project, shift_ms):
+    """Shift every track (main/secondary/annotation) by a constant number of milliseconds."""
+    n = 0
+    for tr in project.get("tracks", []):
+        for s in tr.get("segments", []):
+            ns = max(0, int(s["start"]) + shift_ms)
+            ne = max(ns + 1, int(s["end"]) + shift_ms)
+            s["start"], s["end"] = ns, ne
+            n += 1
+    return n
+
+
 def snap_voice(project, track_id="main", ids=None, max_shift=700):
     """Grow/shrink cues (default: all in track) to the speech boundaries around them.
 

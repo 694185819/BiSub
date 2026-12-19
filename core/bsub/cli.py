@@ -141,6 +141,19 @@ def cmd_compare(a):
     out({"recipes": recipes, "rows": rows})
 
 
+def cmd_sync_offset(a):
+    from .snap import sync_offset, apply_offset
+    proj = projmod.load(a.project)
+    res = sync_offset(proj, track_id=(a.track or "main"), search_ms=a.search, step_ms=a.step)
+    applied = False
+    dst = a.out or a.project
+    if a.apply and res["shift"]:
+        apply_offset(proj, res["shift"])
+        projmod.save(proj, dst)
+        applied = True
+    out({"ok": True, "out": dst if applied else "", "applied": applied, **res})
+
+
 def cmd_snap_voice(a):
     from .snap import snap_voice
     proj = projmod.load(a.project)
@@ -329,6 +342,10 @@ def main(argv=None):
     sp.add_argument("--recipes", default="raw,loudnorm"); sp.add_argument("--mode", default="per-cue", choices=["per-cue", "range"])
     sp.add_argument("--model", default="large-v3"); sp.add_argument("--lang", default=""); sp.add_argument("--hotwords", default="")
     sp.add_argument("--track-id", default="main"); sp.set_defaults(fn=cmd_compare)
+    sp = sub.add_parser("sync-offset"); sp.add_argument("project"); sp.add_argument("--track", default="main")
+    sp.add_argument("--search", type=int, default=3000); sp.add_argument("--step", type=int, default=50)
+    sp.add_argument("--apply", action="store_true"); sp.add_argument("--out", default="")
+    sp.set_defaults(fn=cmd_sync_offset)
     sp = sub.add_parser("snap-voice"); sp.add_argument("project"); sp.add_argument("--track", default="main")
     sp.add_argument("--ids", default=""); sp.add_argument("--out", default="")
     sp.add_argument("--max-shift", type=int, default=700); sp.set_defaults(fn=cmd_snap_voice)

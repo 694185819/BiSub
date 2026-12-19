@@ -92,6 +92,7 @@ export default function App() {
   const [qaRes, setQaRes] = useState<any | null>(null)
   const [patchInfo, setPatchInfo] = useState<any | null>(null)
   const [abRes, setAbRes] = useState<any | null>(null)
+  const [syncRes, setSyncRes] = useState<any | null>(null)
   const [autoSaved, setAutoSaved] = useState(false)
   const [projectPath, setProjectPath] = useState<string | null>(null)
   const [appVer, setAppVer] = useState('')
@@ -515,6 +516,37 @@ export default function App() {
       setBusy('A/B 对比完成')
     } catch (e: any) { setErr(String(e)); setBusy('') }
   }, [recipe, model, lang, hotwords, activeTrack])
+
+  const runSyncOffset = useCallback(async () => {
+    const pr = projectRef.current
+    if (!pr) return
+    setBusy('整体对轴评分中…'); setErr('')
+    try {
+      const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-sync.json'
+      await window.bsub.writeFile(tmp, JSON.stringify(pr))
+      const r = await window.bsub.runCore(['sync-offset', tmp, '--track', activeTrack])
+      if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
+      setSyncRes(r.json)
+      setBusy('对轴评分完成：建议偏移 ' + (r.json.shift || 0) + ' ms')
+    } catch (e: any) { setErr(String(e)); setBusy('') }
+  }, [activeTrack])
+
+  const applySyncOffset = useCallback(async () => {
+    const pr = projectRef.current
+    if (!pr || !syncRes) return
+    try {
+      const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-sync.json'
+      const pout = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-sync-out.json'
+      await window.bsub.writeFile(tmp, JSON.stringify(pr))
+      const r = await window.bsub.runCore(['sync-offset', tmp, '--track', activeTrack, '--apply', '--out', pout])
+      if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
+      const rr = await window.bsub.readFile(pout)
+      if (!rr.ok) throw new Error(rr.error)
+      setProject(JSON.parse(rr.text))
+      setSyncRes(null)
+      setBusy('已整体平移 ' + (r.json.shift || 0) + ' ms')
+    } catch (e: any) { setErr(String(e)) }
+  }, [activeTrack, syncRes])
 
   const runSnapVoice = useCallback(async () => {
     const pr = projectRef.current
@@ -1272,6 +1304,7 @@ export default function App() {
             <button onClick={() => runQa(true)} disabled={!project || !selected.length} title="对选中的行做 ASR 校对（未识别 / 与识别不符）">校对(识别)</button>
             <button onClick={runCompare} disabled={!project || !selected.length || !!busy} title="对所选行用两种预处理各识别一遍，并排比较">A/B对比</button>
             <button onClick={runSnapVoice} disabled={!project || !!busy} title="用 VAD 语音边界贴合所选句的起止（不选=整轨）">贴语音</button>
+            <button onClick={runSyncOffset} disabled={!project || !!busy} title="整体对轴：找最佳整体偏移（VAD 重叠打分 ±3s，50ms 步进），预览后应用">整体对轴</button>
             <button onClick={togglePending} disabled={!selected.length} title="把所选句标为待定 / 取消（F）">待定</button>
           </div>
 
@@ -1380,6 +1413,19 @@ export default function App() {
                   <span className="new">导入时：{s.orig}</span>
                 </div>
               ))}
+            </div>
+          )}
+
+          {syncRes && (
+            <div className="relisten">
+              <h3>整体对轴：建议偏移 {syncRes.shift} ms
+                <button style={{ marginLeft: 10 }} onClick={() => setSyncRes(null)}>取消</button>
+                <button className="primary" style={{ marginLeft: 6 }} onClick={applySyncOffset} disabled={!syncRes.shift}>应用偏移（全部轨道）</button>
+              </h3>
+              <div style={{ color: 'var(--dim)', fontSize: 12 }}>
+                字幕落在语音上的比例：现在 {Math.round(100 * syncRes.score0 / Math.max(1, syncRes.total))}% → 偏移后 {Math.round(100 * syncRes.score / Math.max(1, syncRes.total))}%（总时长 {Math.round(syncRes.total / 1000)}s）
+                {!syncRes.shift && ' · 已是最佳对位'}
+              </div>
             </div>
           )}
 

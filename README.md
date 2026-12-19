@@ -172,3 +172,10 @@ python -m bsub.cli relisten proj.bsub.json --ids m-0001,m-0002 --mode range --la
 - 协议：工程 JSON（毫秒整数）、导出 SRT / ASS
 
 详见 [docs/DESIGN.md](docs/DESIGN.md)。
+
+### 相似项目调研（2026-12-19）
+
+- [Subtitle Edit](https://github.com/subtitleedit/subtitleedit)：波形/频谱、多引擎 STT、Netflix 风格质量检查（CPS、行长）→ 借鉴给「检查」加 **CPS 阅读速度** 提示
+- [ffsubsync](https://github.com/smacke/ffsubsync) / [alass](https://github.com/kaegi/alass)：VAD/字幕交叉相关找整体偏移、分段对齐 → 借鉴做「整体对轴」
+- [stable-ts](https://github.com/jianfch/stable-ts) / [sub-align](https://pypi.org/project/sub-align/0.2.0/) / [aeneas](https://github.com/readbeyond/aeneas)：forced alignment（已知文本 → 词级时间）→ 对应我们已有的「按词级时间码修正起止」+「贴语音」
+- 模型参考：kotoba-whisper、anime-whisper（本机实测异常，档案标 experimental）

@@ -23,6 +23,10 @@ def structural(segs):
             issues.append("时长<=0")
         if s["start"] < 0:
             issues.append("负时间")
+        if t and s["end"] > s["start"]:
+            cps = len(re.sub(r"\s", "", t)) / ((s["end"] - s["start"]) / 1000.0)
+            if cps > 20:
+                issues.append("阅读速度过快 %.1f 字/秒" % cps)
         if prev is not None:
             if s["start"] < prev["end"] - 1:
                 issues.append("与上一条重叠 %dms" % (prev["end"] - s["start"]))
