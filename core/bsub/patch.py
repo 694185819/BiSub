@@ -103,31 +103,14 @@ def apply(target, project, track_id="main", style=None, write=False, backup_dir=
             "mode": "write" if write else "dry-run"}
 
 
-def writeback_template(target, project, track_id="main", write=False, backup_dir=None):
-    """模板回写（保留原 ASS 的每条样式/标签）。
-
-    和 apply()（只认一种 style 名）不同：遍历原文件所有 Dialogue 行，按「orig 文本」找对应的
-    工程句（找不到再按 start 找），找到就把该行的 Start/End/Text 换成工程里的值（行首的
-    override tags 保留），样式字段/样式块/其它行原样不动。默认 dry-run。
-    """
+def writeback_text(text, segs):
+    """在 ASS 文本上做模板回写（不读写文件）。返回 (新文本, changed, missing, matched)。"""
     from .timeutil import fmt_ass
 
-    t = None
-    for tr in project.get("tracks", []):
-        if tr["id"] == track_id:
-            t = tr
-            break
-    if t is None:
-        raise ValueError("track not found: %s" % track_id)
-
-    raw_bytes = open(target, "rb").read()
-    bom = raw_bytes.startswith(b"\xef\xbb\xbf")
-    text = raw_bytes.decode("utf-8-sig")
     nl = "\r\n" if "\r\n" in text else "\n"
     lines = text.split(nl)
     evs = parse_ass(text)["events"]
 
-    segs = t.get("segments", [])
     by_plain = {}
     for i, s in enumerate(segs):
         k = _plain(s.get("orig") if s.get("orig") is not None else (s.get("text") or ""))
@@ -167,6 +150,23 @@ def writeback_template(target, project, track_id="main", write=False, backup_dir
         lines[i] = ",".join(f)
         changed.append({"start": ns, "old_start": e["start"], "style": e["style"],
                         "old": old_plain, "new": new_text})
+    return nl.join(lines), changed, missing, len(used)
+
+
+def writeback_template(target, project, track_id="main", write=False, backup_dir=None):
+    """模板回写（保留原 ASS 的每条样式/标签）。默认 dry-run。"""
+    t = None
+    for tr in project.get("tracks", []):
+        if tr["id"] == track_id:
+            t = tr
+            break
+    if t is None:
+        raise ValueError("track not found: %s" % track_id)
+
+    raw_bytes = open(target, "rb").read()
+    bom = raw_bytes.startswith(b"\xef\xbb\xbf")
+    text = raw_bytes.decode("utf-8-sig")
+    new_text, changed, missing, matched = writeback_text(text, t.get("segments", []))
 
     backup = None
     if write and changed:
@@ -175,9 +175,9 @@ def writeback_template(target, project, track_id="main", write=False, backup_dir
         stamp = time.strftime("%Y%m%d-%H%M%S")
         backup = os.path.join(bdir, os.path.basename(target) + "." + stamp + ".ass")
         shutil.copy2(target, backup)
-        data = nl.join(lines).encode("utf-8")
+        data = new_text.encode("utf-8")
         if bom:
             data = b"\xef\xbb\xbf" + data
         open(target, "wb").write(data)
-    return {"changed": changed, "missing": missing, "matched": len(used), "backup": backup,
+    return {"changed": changed, "missing": missing, "matched": matched, "backup": backup,
             "mode": "write" if write else "dry-run"}

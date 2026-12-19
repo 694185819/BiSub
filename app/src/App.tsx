@@ -37,6 +37,8 @@ function guessLangFromSegs(arr: any[]): string {
   return ''
 }
 
+const DEFAULT_OUTSTYLE = { name: '副轨', fontname: 'Microsoft YaHei', fontsize: 40, primary: '&H00FFFFFF', outlineColor: '&H00000000', outline: 2, shadow: 0, bold: false, alignment: 2, marginV: 20 }
+
 const PAD = (n: number, w = 2) => String(n).padStart(w, '0')
 function fmt(ms: number) {
   ms = Math.max(0, Math.round(ms || 0))
@@ -113,6 +115,7 @@ export default function App() {
   const [abRes, setAbRes] = useState<any | null>(null)
   const [syncRes, setSyncRes] = useState<any | null>(null)
   const [showReplace, setShowReplace] = useState(false)
+  const [showStyle, setShowStyle] = useState(false)
   const [findTxt, setFindTxt] = useState('')
   const [replTxt, setReplTxt] = useState('')
   const [reRegex, setReRegex] = useState(false)
@@ -483,6 +486,26 @@ export default function App() {
     })
   }, [openMediaPath, openProjectPath, importSubtitlePath])
 
+  // 主轨模板回写 + 副轨追加到自定义样式的 assemble（保存/另存 ASS 用）
+  const assembleAss = useCallback(async (template: string, outPath: string): Promise<any | null> => {
+    const pr = projectRef.current
+    if (!pr) return null
+    try {
+      const temp = pathsRef.current?.temp || 'C:/Windows/Temp'
+      const tmp = temp + '/bisub-assemble.json'
+      const stf = temp + '/bisub-outstyle.json'
+      await window.bsub.writeFile(tmp, JSON.stringify(pr))
+      const st = (pr as any).outStyle || DEFAULT_OUTSTYLE
+      await window.bsub.writeFile(stf, JSON.stringify(st))
+      const args = ['assemble', tmp, '--template', template, '--out', outPath, '--style-file', stf]
+      const sec = pr.tracks.find((t: any) => t.role === 'secondary')
+      if (sec) args.push('--secondary', sec.id)
+      const r = await window.bsub.runCore(args)
+      if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
+      return r.json
+    } catch (e: any) { setErr(String(e)); return null }
+  }, [])
+
   // 模板回写：以原 ASS 文件为模板 → 按 orig 文本/时间匹配每一行 → 只改时间+文本，保留每条样式/标签
   const writeBackTemplate = useCallback(async (target: string): Promise<any | null> => {
     const pr = projectRef.current
@@ -503,11 +526,11 @@ export default function App() {
         const r = await window.bsub.writeFile(p, toSRT(track.segments))
         if (!r.ok) throw new Error(r.error)
       } else if (track.source && /\.ass$/i.test(track.source)) {
-        // 源是 ASS：复制原文件当模板再模板回写 → 保留每行样式(opjp/opcn/…)与标签
+        // 源是 ASS：复制原文件当模板 → 主轨模板回写(保留每行样式) + 副轨追加进自定义样式
         const rr = await window.bsub.readFile(track.source)
         if (!rr.ok) throw new Error(rr.error)
         await window.bsub.writeFile(p, rr.text)
-        const wb = await writeBackTemplate(p)
+        const wb = await assembleAss(p, p)
         if (!wb) throw new Error('模板回写失败')
       } else {
         const tmp = (pathsRef.current?.temp || 'C:/Windows/Temp') + '/bisub-export.json'
@@ -520,7 +543,7 @@ export default function App() {
       }
       return true
     } catch (e: any) { setErr(String(e)); return false }
-  }, [project, track, writeBackTemplate])
+  }, [project, track, assembleAss])
 
   const doExport = useCallback(async (kind: 'srt' | 'ass') => {
     if (!project || !track) return
@@ -741,9 +764,12 @@ export default function App() {
     try {
       const kind: 'srt' | 'ass' = /\.srt$/i.test(src) ? 'srt' : 'ass'
       if (kind === 'ass') {
-        // ASS：模板回写，保留原文件的每条样式（opjp/opcn/…）与标签；先自动备份
-        const wb = await writeBackTemplate(src)
-        if (wb) setBusy('已保存字幕（保留原样式）：' + src + (wb.backup ? '（备份：' + wb.backup + '）' : '') + (wb.changed ? ' · 改 ' + wb.changed.length + ' 行' : ' · 无改动'))
+        // ASS：主轨保留原文件每行样式 + 副轨追加进自定义样式；先自动备份
+        const st = (pr as any).outStyle || DEFAULT_OUTSTYLE
+        const r0 = await window.bsub.readFile(src)
+        if (r0.ok) await window.bsub.writeFile(src + '.bak', r0.text)
+        const wb = await assembleAss(src, src)
+        if (wb) setBusy('已保存字幕（主轨原样式 + 副轨「' + st.name + '」）：' + src + (r0.ok ? '（备份：' + src + '.bak）' : ''))
       } else {
         const r = await window.bsub.readFile(src)
         if (r.ok) await window.bsub.writeFile(src + '.bak', r.text)
@@ -751,7 +777,7 @@ export default function App() {
         else setBusy('')
       }
     } catch (e: any) { setErr(String(e)); setBusy('') }
-  }, [activeTrack, writeSubTo, saveSubtitleAs, writeBackTemplate])
+  }, [activeTrack, writeSubTo, saveSubtitleAs, assembleAss])
 
   const applyRelisten = useCallback((res: any, all: boolean) => {
     mutate((p) => {
@@ -1439,6 +1465,7 @@ export default function App() {
         <button onClick={() => saveProject()} disabled={!project} title="保存工程（Ctrl+S）；Ctrl+Shift+S 另存为">保存工程</button>
         <button onClick={() => { void saveSubtitle() }} disabled={!track || !segs.length} title="保存字幕到当前轨的源字幕文件（按扩展名，原文件先备份成 .bak）；无源文件 → 弹「字幕另存为…」。要保留原 ASS 的样式请用「回写原ASS(样式)」">保存字幕</button>
         <button onClick={() => { void saveSubtitleAs() }} disabled={!track || !segs.length} title="字幕另存为…：按扩展名选择 ASS / SRT">字幕另存为…</button>
+        <button onClick={() => setShowStyle(true)} disabled={!project} title="副轨输出样式：保存 ASS 时副轨行追加到这个自定义样式（名称/字体/字号/颜色/描边…）">副轨样式…</button>
         <button onClick={() => runPatch(false)} disabled={!project || !track?.source} title="把当前轨的文本按行回写到导入时的 ASS（保留原样式；先预览，确认后自动备份）">回写原ASS(样式)</button>
         <span className="spacer" />
         <select value={lang} onChange={(e) => setLang(e.target.value)} title="识别语言">
@@ -1769,6 +1796,11 @@ export default function App() {
           })()}
       </div>
 
+      {showStyle && (
+        <OutStyleDialog initial={(project as any)?.outStyle} onClose={() => setShowStyle(false)}
+          onApply={(st: any) => { mutate((p) => { (p as any).outStyle = st }); setShowStyle(false); setBusy('已保存副轨样式：「' + st.name + '」') }} />
+      )}
+
       {showReplace && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 99 }} onClick={() => setShowReplace(false)}>
           <div style={{ background: '#1a2028', border: '1px solid #33415a', borderRadius: 10, padding: 16, width: 480, maxWidth: '90vw' }} onClick={(e) => e.stopPropagation()}>
@@ -1836,6 +1868,37 @@ const CueRow = React.memo(function CueRow(props: {
     </tr>
   )
 })
+
+function OutStyleDialog(props: { initial: any; onClose: () => void; onApply: (s: any) => void }) {
+  const [d, setD] = useState<any>({ ...DEFAULT_OUTSTYLE, ...(props.initial || {}) })
+  const up = (k: string, v: any) => setD((x: any) => ({ ...x, [k]: v }))
+  const inp: any = { flex: 1, width: '100%', padding: 4, background: '#0f1216', border: '1px solid #33415a', borderRadius: 4, color: 'var(--text)', fontSize: 12 }
+  const cell = (label: string, el: any) => [<span key={label + 'l'} style={{ color: 'var(--dim)', fontSize: 12 }}>{label}</span>, el]
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 99 }} onClick={props.onClose}>
+      <div style={{ background: '#1a2028', border: '1px solid #33415a', borderRadius: 10, padding: 16, width: 540, maxWidth: '92vw' }} onClick={(e) => e.stopPropagation()}>
+        <h3 style={{ margin: '0 0 4px' }}>副轨输出样式</h3>
+        <div style={{ color: 'var(--dim)', fontSize: 12, marginBottom: 10 }}>保存 ASS 时：主轨保留原文件的每行样式；副轨行追加到下面这个样式（不存在会新建一个 Style 行）。</div>
+        <div style={{ display: 'grid', gridTemplateColumns: '84px 1fr 84px 1fr', gap: 6, alignItems: 'center' }}>
+          {cell('样式名', <input key="name" style={inp} value={d.name} onChange={(e) => up('name', e.target.value)} />)}
+          {cell('字体', <input key="font" style={inp} value={d.fontname} onChange={(e) => up('fontname', e.target.value)} />)}
+          {cell('字号', <input key="size" style={inp} type="number" value={d.fontsize} onChange={(e) => up('fontsize', Number(e.target.value))} />)}
+          {cell('对齐 (ASS)', <input key="align" style={inp} type="number" value={d.alignment} onChange={(e) => up('alignment', Number(e.target.value))} />)}
+          {cell('主色 (ASS)', <input key="primary" style={inp} value={d.primary} onChange={(e) => up('primary', e.target.value)} />)}
+          {cell('描边色', <input key="ocol" style={inp} value={d.outlineColor} onChange={(e) => up('outlineColor', e.target.value)} />)}
+          {cell('描边宽', <input key="outl" style={inp} type="number" value={d.outline} onChange={(e) => up('outline', Number(e.target.value))} />)}
+          {cell('阴影', <input key="shadow" style={inp} type="number" value={d.shadow} onChange={(e) => up('shadow', Number(e.target.value))} />)}
+          {cell('底边距', <input key="mv" style={inp} type="number" value={d.marginV} onChange={(e) => up('marginV', Number(e.target.value))} />)}
+          {cell('粗体', <label key="bold" style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12 }}><input type="checkbox" checked={!!d.bold} onChange={(e) => up('bold', e.target.checked)} /> 加粗</label>)}
+        </div>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}>
+          <button onClick={props.onClose}>取消</button>
+          <button className="primary" onClick={() => props.onApply(d)} disabled={!String(d.name || '').trim()}>保存样式</button>
+        </div>
+      </div>
+    </div>
+  )
+}
 
 function SelEditor(props: {
   seg: Seg; idx: number; trackLabel: string

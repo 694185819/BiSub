@@ -181,6 +181,22 @@ def cmd_writeback(a):
     out({"ok": True, "target": a.target, **res})
 
 
+def cmd_assemble(a):
+    from .ass import assemble_bilingual
+    proj = projmod.load(a.project)
+    raw = open(a.template, "rb").read()
+    bom = raw.startswith(b"\xef\xbb\xbf")
+    text = raw.decode("utf-8-sig")
+    if getattr(a, "style_file", ""):
+        style = json.load(open(a.style_file, encoding="utf-8-sig"))
+    else:
+        style = json.loads(a.style) if a.style else None
+    outtext = assemble_bilingual(text, proj, a.track or "main", a.secondary or None, style)
+    with open(a.out, "w", encoding="utf-8-sig" if bom else "utf-8", newline="") as f:
+        f.write(outtext)
+    out({"ok": True, "out": a.out})
+
+
 def cmd_export(a):
     proj = projmod.load(a.project)
     main = projmod.track(proj, "main")
@@ -369,6 +385,10 @@ def main(argv=None):
     sp.add_argument("--track", default="main"); sp.add_argument("--write", action="store_true")
     sp.add_argument("--backup-dir", default="")
     sp.set_defaults(fn=cmd_writeback)
+    sp = sub.add_parser("assemble"); sp.add_argument("project"); sp.add_argument("--template", required=True)
+    sp.add_argument("--out", required=True); sp.add_argument("--track", default="main")
+    sp.add_argument("--secondary", default=""); sp.add_argument("--style", default=""); sp.add_argument("--style-file", default="")
+    sp.set_defaults(fn=cmd_assemble)
     sp = sub.add_parser("export"); sp.add_argument("project"); sp.add_argument("--format", default="ass", choices=["ass", "srt"])
     sp.add_argument("--out", required=True); sp.add_argument("--secondary", default="")
     sp.add_argument("--title", default="BiSub"); sp.set_defaults(fn=cmd_export)

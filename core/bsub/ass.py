@@ -147,3 +147,99 @@ def build_ass(segments_main, segments_secondary=None, lang_main="zh", lang_secon
         lines.append("Dialogue: 0,%s,%s,%s,,0,0,0,,%s" % (
             fmt_ass(s["start"]), fmt_ass(s["end"]), st["Name"], text))
     return "\n".join(lines) + "\n"
+
+
+def assemble_bilingual(template_text, project, track_id="main", secondary_id=None, style=None):
+    """主轨：模板回写（保留原样式/标签）；副轨：追加到自定义样式 style 的 Dialogue 行。
+
+    style: {name, fontname, fontsize, primary, outlineColor, outline, shadow, bold, alignment, marginV}
+    """
+    from .patch import writeback_text
+
+    nl = "\r\n" if "\r\n" in template_text else "\n"
+    st = dict(style or {})
+    sname = str(st.get("name") or "副轨").strip() or "副轨"
+
+    # 1) 去掉上次追加的副轨行（避免重复保存叠一堆）
+    lines = template_text.split(nl)
+    keep = []
+    for ln in lines:
+        if ln.startswith("Dialogue:"):
+            parts = ln.split(",", 4)
+            if len(parts) >= 4 and parts[3].strip() == sname:
+                continue
+        keep.append(ln)
+    text = nl.join(keep)
+
+    # 2) 主轨：模板回写（保留原行样式）
+    tr = None
+    for t in project.get("tracks", []):
+        if t["id"] == track_id:
+            tr = t
+            break
+    if tr is None:
+        raise ValueError("track not found: %s" % track_id)
+    text, changed, missing, matched = writeback_text(text, tr.get("segments", []))
+
+    sec = None
+    if secondary_id:
+        for t in project.get("tracks", []):
+            if t["id"] == secondary_id:
+                sec = t
+                break
+    if sec is None:
+        return text
+
+    # 3) 样式定义：以模板里的 Default（或同名样式）为底，套自定义值
+    styles = parse_ass(text)["styles"]
+    base = styles.get(sname) or styles.get("Default") or next(iter(styles.values()), None)
+    if base is None:
+        return text
+    d = dict(base)
+    d["Name"] = sname
+    if st.get("fontname"):
+        d["Fontname"] = st["fontname"]
+    if st.get("fontsize"):
+        d["Fontsize"] = str(st["fontsize"])
+    if st.get("primary"):
+        d["PrimaryColour"] = st["primary"]
+    if st.get("outlineColor"):
+        d["OutlineColour"] = st["outlineColor"]
+    if st.get("outline") is not None:
+        d["Outline"] = str(st["outline"])
+    if st.get("shadow") is not None:
+        d["Shadow"] = str(st["shadow"])
+    if st.get("bold") is not None:
+        d["Bold"] = "-1" if st.get("bold") else "0"
+    if st.get("alignment") is not None:
+        d["Alignment"] = str(st["alignment"])
+    if st.get("marginV") is not None:
+        d["MarginV"] = str(st["marginV"])
+
+    style_line = "Style: " + ",".join(str(d.get(k, "")) for k in STYLE_FIELDS)
+
+    lines = text.split(nl)
+    replaced = False
+    last_style = -1
+    for i, ln in enumerate(lines):
+        if ln.startswith("Style:"):
+            last_style = i
+            nm = ln[len("Style:"):].split(",", 1)[0].strip()
+            if nm == sname:
+                lines[i] = style_line
+                replaced = True
+                break
+    if not replaced:
+        if last_style >= 0:
+            lines.insert(last_style + 1, style_line)
+        else:
+            lines.append(style_line)
+
+    # 4) 追加副轨 Dialogue 行
+    segs = [s for s in sec.get("segments", []) if (s.get("text") or "").strip()]
+    for s in segs:
+        tx = (s.get("text") or "").replace("\n", "\\N")
+        lines.append("Dialogue: 0,%s,%s,%s,,0,0,0,,%s" % (
+            fmt_ass(int(s["start"])), fmt_ass(int(s["end"])), sname, tx))
+
+    return nl.join(lines) + nl
