@@ -160,6 +160,20 @@ def assemble_bilingual(template_text, project, track_id="main", secondary_id=Non
     st = dict(style or {})
     sname = str(st.get("name") or "副轨").strip() or "副轨"
 
+    # 0) 双语 ASS 模板（文件本身时间轴已对好）：副轨样式本来就在文件里 →
+    #    直接按原样式回写两轨（不追加新样式）
+    _tr0 = next((t for t in project.get("tracks", []) if t["id"] == track_id), None)
+    _sec0 = None
+    if secondary_id:
+        _sec0 = next((t for t in project.get("tracks", []) if t["id"] == secondary_id), None)
+    if _tr0 is not None and _sec0 is not None:
+        _ss = {s.get("style") for s in _sec0.get("segments", []) if s.get("style")}
+        if _ss and any(e["style"] in _ss for e in parse_ass(template_text)["events"]):
+            _ms = {s.get("style") for s in _tr0.get("segments", []) if s.get("style")} or None
+            t0, _c0, _m0, _mt0 = writeback_text(template_text, _tr0.get("segments", []), only_style=_ms)
+            t0, _c1, _m1, _mt1 = writeback_text(t0, _sec0.get("segments", []), only_style=_ss)
+            return t0
+
     # 1) 去掉上次追加的副轨行（避免重复保存叠一堆）
     lines = template_text.split(nl)
     keep = []

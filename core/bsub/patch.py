@@ -103,8 +103,11 @@ def apply(target, project, track_id="main", style=None, write=False, backup_dir=
             "mode": "write" if write else "dry-run"}
 
 
-def writeback_text(text, segs):
-    """在 ASS 文本上做模板回写（不读写文件）。返回 (新文本, changed, missing, matched)。"""
+def writeback_text(text, segs, only_style=None):
+    """在 ASS 文本上做模板回写（不读写文件）。返回 (新文本, changed, missing, matched)。
+
+    only_style: 只处理这些 style 名的 Dialogue 行（双语 ASS 时防止两条轨互相误配）。
+    """
     from .timeutil import fmt_ass
 
     nl = "\r\n" if "\r\n" in text else "\n"
@@ -124,6 +127,8 @@ def writeback_text(text, segs):
         e = evs[ev_i] if ev_i < len(evs) else None
         ev_i += 1
         if e is None:
+            continue
+        if only_style and e["style"] not in only_style:
             continue
         old_plain = _plain(e["raw"])
         cands = [k for k in by_plain.get(old_plain, []) if k not in used]
@@ -166,7 +171,9 @@ def writeback_template(target, project, track_id="main", write=False, backup_dir
     raw_bytes = open(target, "rb").read()
     bom = raw_bytes.startswith(b"\xef\xbb\xbf")
     text = raw_bytes.decode("utf-8-sig")
-    new_text, changed, missing, matched = writeback_text(text, t.get("segments", []))
+    segs = t.get("segments", [])
+    only = {s.get("style") for s in segs if s.get("style")} or None
+    new_text, changed, missing, matched = writeback_text(text, segs, only_style=only)
 
     backup = None
     if write and changed:

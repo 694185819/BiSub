@@ -376,7 +376,7 @@ export default function App() {
       } else {
         mainSegs = dialogue
       }
-      const toSegs = (arr: any[], prefix: string) => arr.map((e, i) => ({ id: `${prefix}-${PAD(i + 1, 4)}`, start: e.start, end: e.end, text: e.text, orig: e.origText ?? e.text }))
+      const toSegs = (arr: any[], prefix: string) => arr.map((e, i) => ({ id: `${prefix}-${PAD(i + 1, 4)}`, start: e.start, end: e.end, text: e.text, orig: e.origText ?? e.text, ...(e.style ? { style: e.style } : {}) }))
       let needAlign = false
       setProject((prev) => {
         const base: Project = prev || { version: 1, media: { path: '', duration: 0 }, tracks: [], bindings: [], asr: {}, overrides: [] }
