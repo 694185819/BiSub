@@ -85,6 +85,9 @@ export default function App() {
   const [view, setView] = useState<{ s: number; e: number } | null>(null)
   const [specMode, setSpecMode] = useState(false)
   const [specData, setSpecData] = useState<any | null>(null)
+  const [editing, setEditing] = useState<{ trackId: string; segId: string } | null>(null)
+  const [editVal, setEditVal] = useState('')
+  const [txtOverlay, setTxtOverlay] = useState(true)
   const [hotwords, setHotwords] = useState('コルシカ,ウォリック,トワイライツ,ノーマル,タグ付き')
   const [models, setModels] = useState<any[]>([])
   const [recModels, setRecModels] = useState<string[]>([])
@@ -113,7 +116,7 @@ export default function App() {
   const curRef = useRef(0)
   const selAnchor = useRef<string | null>(null)
   const pathsRef = useRef<any>(null)
-  const modeRef = useRef({ peaks: null as any, project: null as any, activeTrack: 'main', view: null as any, selected: [] as string[], spec: null as any, specMode: false })
+  const modeRef = useRef({ peaks: null as any, project: null as any, activeTrack: 'main', view: null as any, selected: [] as string[], spec: null as any, specMode: false, txtOverlay: true })
   const specCacheRef = useRef<{ ref: any; canvas: HTMLCanvasElement } | null>(null)
   const projectRef = useRef<Project | null>(null)
   const dragRef = useRef<{ segId: string; edge: 'start' | 'end' } | null>(null)
@@ -132,7 +135,7 @@ export default function App() {
 
   useEffect(() => { playingRef.current = playing }, [playing])
   useEffect(() => { curRef.current = currentMs }, [currentMs])
-  useEffect(() => { modeRef.current = { peaks, project, activeTrack, view, selected, spec: specData, specMode } }, [peaks, project, activeTrack, view, selected, specData, specMode])
+  useEffect(() => { modeRef.current = { peaks, project, activeTrack, view, selected, spec: specData, specMode, txtOverlay } }, [peaks, project, activeTrack, view, selected, specData, specMode, txtOverlay])
 
   useEffect(() => {
     window.bsub.paths().then((p: any) => {
@@ -920,6 +923,33 @@ export default function App() {
       }
     })
 
+    // per-cue text boxes inside the track area: main(zh) on top, secondary(ja) on bottom,
+    // each box spanning exactly the cue's start→end range (double-click a box to edit)
+    if (mk.txtOverlay) {
+      const mt = trs.find((x: any) => x.role === 'main')
+      const et2 = trs.find((x: any) => x.role === 'secondary')
+      const drawTextBoxes = (tt: any, bandY: number) => {
+        if (!tt) return
+        for (const s of tt.segments || []) {
+          if (s.end < v.s || s.start > v.e) continue
+          const x0 = Math.max(0, xOf(s.start)), x1 = Math.min(w, xOf(s.end))
+          const bw = x1 - x0
+          if (bw < 12) continue
+          ctx.fillStyle = 'rgba(8,11,16,0.82)'
+          ctx.fillRect(x0, bandY, bw, 22)
+          ctx.strokeStyle = 'rgba(242,184,75,0.85)'
+          ctx.lineWidth = 1
+          ctx.strokeRect(x0 + 0.5, bandY + 0.5, Math.max(1, bw - 1), 21)
+          ctx.fillStyle = '#f2f4f7'
+          ctx.font = '13px "Microsoft YaHei", sans-serif'
+          ctx.textBaseline = 'middle'
+          ctx.fillText(String(s.text || '').replace(/\s+/g, ' '), x0 + 4, bandY + 11, Math.max(10, bw - 8))
+        }
+      }
+      drawTextBoxes(mt, top + 3)
+      drawTextBoxes(et2, h - 51)
+    }
+
     // playhead
     const px = xOf(curRef.current)
     if (px >= -2 && px <= w + 2) { ctx.fillStyle = '#ff5c5c'; ctx.fillRect(Math.round(px) - 1, 0, 2, h) }
@@ -1059,6 +1089,30 @@ export default function App() {
       return next
     })
   }, [])
+
+  const onCanvasDblClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const c = canvasRef.current
+    const pr = projectRef.current
+    if (!c || !pr) return
+    if (!txtOverlay) return
+    const dur = pr.media?.duration || 0
+    const v = viewRef.current || { s: 0, e: dur }
+    const r = c.getBoundingClientRect()
+    const x = e.clientX - r.left
+    const y = e.clientY - r.top
+    const h = c.clientHeight
+    const inTop = y >= 16 && y <= 42
+    const inBottom = y >= h - 54 && y <= h - 26
+    if (!inTop && !inBottom) return
+    const t = v.s + (Math.max(0, Math.min(r.width, x)) / r.width) * (v.e - v.s)
+    const tr = inTop ? mainTrack : extTrack
+    if (!tr) return
+    const s = tr.segments.find((q) => t >= q.start && t < q.end)
+    if (!s) return
+    setEditing({ trackId: tr.id, segId: s.id })
+    setEditVal(s.text)
+    e.preventDefault()
+  }
 
   const onCanvasDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const c = canvasRef.current
@@ -1625,22 +1679,32 @@ export default function App() {
           <button onClick={() => setView(null)} title="显示整段音频">全览</button>
           <button onClick={() => { const sg = segs.find((s) => selected.includes(s.id)) || activeSeg; if (sg) { focusCue(sg); seek(sg.start) } }} title="把视窗缩到所选句">定位所选</button>
           <button onClick={() => setSpecMode((v) => !v)} title="切换 波形 / 频谱（辅音、气声看频谱更清楚）">{specMode ? '波形视图' : '频谱视图'}</button>
+          <button onClick={() => setTxtOverlay((v) => !v)} title="在轨道内显示每句的文本（上=中文 主轨，下=日文 副轨，框对应句的起止）；双击文字框可编辑">{txtOverlay ? '隐藏字幕文字' : '显示字幕文字'}</button>
           <span>空格 播放所选（到所选结尾自动停）· B 拆分 · C 合并 · Del 删除 · Ctrl+Z/Y 撤销 · Ctrl/Shift 多选</span>
           <span>↑↓ 换句 · Alt+←→ 微调 start 10ms（+Shift 改 end）· Shift+滚轮 平移 · Ctrl+S 保存 · Ctrl+Shift+S 另存</span>
         </div>
-        {specMode && specMainSeg && (
-          <div className="specrow">
-            <span className="speclabel">{({ zh: '中文', ja: '日文', en: '英文', ko: '韩文' } as any)[(mainTrack?.language || '').toLowerCase()] || '主轨'}</span>
-            <SpecTextInput key={'m' + specMainSeg.id} value={specMainSeg.text} onCommit={(v) => updateSeg(specMainSeg.id, { text: v }, true, mainTrack.id)} />
-          </div>
-        )}
-        <canvas ref={canvasRef} className="wave" onMouseDown={onCanvasDown} onContextMenu={(e) => e.preventDefault()} />
-        {specMode && specExtSeg && (
-          <div className="specrow">
-            <span className="speclabel">{({ zh: '中文', ja: '日文', en: '英文', ko: '韩文' } as any)[(extTrack?.language || '').toLowerCase()] || '副轨'}</span>
-            <SpecTextInput key={'e' + specExtSeg.id} value={specExtSeg.text} onCommit={(v) => updateSeg(specExtSeg.id, { text: v }, true, extTrack.id)} />
-          </div>
-        )}
+        <div style={{ position: 'relative' }}>
+          <canvas ref={canvasRef} className="wave" onMouseDown={onCanvasDown} onContextMenu={(e) => e.preventDefault()} onDoubleClick={onCanvasDblClick} />
+          {editing && (() => {
+            const et = project?.tracks.find((t) => t.id === editing.trackId)
+            const es = et?.segments.find((s) => s.id === editing.segId)
+            if (!es) return null
+            const cw = canvasRef.current?.clientWidth || 1200
+            const chh = canvasRef.current?.clientHeight || 138
+            const vv = view || { s: 0, e: project?.media?.duration || 0 }
+            const sp = Math.max(1, vv.e - vv.s)
+            const x0px = ((es.start - vv.s) / sp) * cw
+            const x1px = ((es.end - vv.s) / sp) * cw
+            const top = editing.trackId === mainTrack?.id ? 18 : chh - 51
+            return (
+              <input autoFocus className="spectext" value={editVal}
+                onChange={(ev) => setEditVal(ev.target.value)}
+                onBlur={() => { if (editVal !== es.text) updateSeg(es.id, { text: editVal }, true, et.id); setEditing(null) }}
+                onKeyDown={(ev) => { if (ev.key === 'Enter') (ev.target as HTMLInputElement).blur(); if (ev.key === 'Escape') setEditing(null) }}
+                style={{ position: 'absolute', left: Math.max(0, x0px), top, width: Math.max(60, Math.min(cw - Math.max(0, x0px), x1px - x0px)), height: 22, zIndex: 5, boxSizing: 'border-box' }} />
+            )
+          })()}
+        </div>
       </div>
 
       {showReplace && (

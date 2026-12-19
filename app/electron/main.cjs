@@ -101,6 +101,10 @@ function isNewer(a, b) {
   for (let i = 0; i < n; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0 }
   return false
 }
+// 「覆盖发布」用：同版本号但 build 更大 → 也视为可更新（0.10 修订版 buildup）
+function appBuild() {
+  try { return parseInt(JSON.parse(fs.readFileSync(path.join(APP_DIR, 'package.json'), 'utf8')).bisubBuild || '0', 10) || 0 } catch (e) { return 0 }
+}
 
 function updateFeedCandidates() {
   const list = []
@@ -221,6 +225,23 @@ function createWindow() {
           const n = await wcp.executeJavaScript('document.querySelectorAll(".relisten .rrow").length')
           console.log('[selftest-patch] clicked=' + ok + ' rows=' + n + ' | ' + JSON.stringify(t))
         } catch (e) { console.log('[selftest-patch] ERR ' + e) }
+        app.quit()
+      }, 6500)
+    }
+    if (argValue('--selftest-textbox') === '1') {
+      const wct = win.webContents
+      const slt = (ms) => new Promise((r) => setTimeout(r, ms))
+      setTimeout(async () => {
+        try {
+          await wct.executeJavaScript("(() => { const c=document.querySelector('canvas.wave'); const r=c.getBoundingClientRect(); const x=r.left+r.width*0.38, y=r.top+24; c.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true,clientX:x,clientY:y})); return 1 })()")
+          await slt(500)
+          const got = await wct.executeJavaScript("(() => { const i=document.querySelector('input.spectext'); return i ? {value:i.value, focused: document.activeElement===i} : null })()")
+          console.log('[selftest-textbox] after-dblclick ' + JSON.stringify(got))
+          await wct.executeJavaScript("(() => { const i=document.querySelector('input.spectext'); if(!i) return 0; const setter=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set; setter.call(i, i.value + '!'); i.dispatchEvent(new Event('input',{bubbles:true})); i.blur(); return 1 })()")
+          await slt(500)
+          const after = await wct.executeJavaScript("window.__bsub.state().project.tracks.find(t=>t.id==='main').segments[0].text")
+          console.log('[selftest-textbox] after-edit ' + JSON.stringify(after))
+        } catch(e) { console.log('[selftest-textbox] ERR ' + e) }
         app.quit()
       }, 6500)
     }
@@ -556,7 +577,8 @@ app.whenReady().then(() => {
       const d = f.data
       const cur = appVersion()
       return { ok: true, current: cur, latest: d.version, notes: d.notes || '', date: d.date || '',
-        size: d.size || 0, hasUpdate: isNewer(d.version, cur) }
+        size: d.size || 0, currentBuild: appBuild(), latestBuild: parseInt(d.build || '0', 10) || 0,
+        hasUpdate: isNewer(d.version, cur) || (String(d.version) === String(cur) && (parseInt(d.build || '0', 10) || 0) > appBuild()) }
     } catch (e) { return { ok: false, error: String(e) } }
   })
 
