@@ -136,6 +136,16 @@ def cmd_compare(a):
     out({"recipes": recipes, "rows": rows})
 
 
+def cmd_snap_voice(a):
+    from .snap import snap_voice
+    proj = projmod.load(a.project)
+    ids = [x.strip() for x in a.ids.split(",") if x.strip()] if a.ids else None
+    changes = snap_voice(proj, track_id=(a.track or "main"), ids=ids, max_shift=int(a.max_shift))
+    dst = a.out or a.project
+    projmod.save(proj, dst)
+    out({"ok": True, "out": dst, "changed": changes, "count": len(changes)})
+
+
 def cmd_patch(a):
     from .patch import apply as patch_apply
     proj = projmod.load(a.project)
@@ -310,6 +320,9 @@ def main(argv=None):
     sp.add_argument("--recipes", default="raw,loudnorm"); sp.add_argument("--mode", default="per-cue", choices=["per-cue", "range"])
     sp.add_argument("--model", default="large-v3"); sp.add_argument("--lang", default=""); sp.add_argument("--hotwords", default="")
     sp.add_argument("--track-id", default="main"); sp.set_defaults(fn=cmd_compare)
+    sp = sub.add_parser("snap-voice"); sp.add_argument("project"); sp.add_argument("--track", default="main")
+    sp.add_argument("--ids", default=""); sp.add_argument("--out", default="")
+    sp.add_argument("--max-shift", type=int, default=700); sp.set_defaults(fn=cmd_snap_voice)
     sp = sub.add_parser("patch"); sp.add_argument("target"); sp.add_argument("--project", required=True)
     sp.add_argument("--track", default="main"); sp.add_argument("--style", default="")
     sp.add_argument("--write", action="store_true"); sp.add_argument("--backup-dir", default="")

@@ -77,7 +77,12 @@ I:\BiSub\
       顶栏出现「恢复自动保存」按钮；`file:write` 改成临时文件 + rename 原子写
 - [x] **编辑手感**：↑/↓ 选上/下一句；Alt+←/→ 挪 start ±10ms（+Shift 挪 end）；Shift+滚轮 平移视窗；
       拖动边界吸附到相邻句边界 / 播放头（8px 容差），否则取整 10ms
-- [ ] M6 打包（按用户要求暂缓）
+- [x] **防重叠**：改边界（左右键/拖动/输入框/微调）时用 `clampEdge` 夹到同轨邻句范围内（start ≥ 前句 end，end ≤ 后句 start，至少 20ms）
+- [x] **一键贴语音**：`bsub snap-voice <proj> --track ext-1 [--ids ...] \` → Silero VAD（faster-whisper）语音区间，按层叠/邻近贴起止
+      （±700ms 内才接受，夹邻句防重叠，联动绑定/标注）；界面「贴语音」按钮（有选区=只贴选区，否则整轨）。
+      实测 ep01 副轨：262 条改 224 条，0 重叠（2s）
+- [x] **待定标记**：F 键 / 「待定」按钮给所选行打 `flag=pending`（再按取消）；行号前 ⚑、行背景橙色
+- [ ] 频谱图；M6 打包（按用户要求暂缓）
 - [ ] M5+ 人声分离（Demucs）/中置声道、A/B 面板、本机校准
 - [ ] M6 打包：electron-builder 出安装包；Python/FFmpeg/模型按需
 

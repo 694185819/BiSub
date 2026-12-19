@@ -91,6 +91,20 @@ export function syncBoundTimes(p: any, trackId: string, segId: string, oldStart:
   return n
 }
 
+/** Clamp an edge time so the cue cannot overlap its neighbours in the same track. */
+export function clampEdge(segs: Seg[], id: string, edge: 'start' | 'end', ms: number): number {
+  const cur = segs.find((s) => s.id === id)
+  if (!cur) return ms
+  if (edge === 'start') {
+    let min = 0
+    for (const s of segs) if (s.id !== id && s.start < cur.start) min = Math.max(min, s.end)
+    return Math.max(min, Math.min(ms, cur.end - 20))
+  }
+  let max = Number.MAX_SAFE_INTEGER
+  for (const s of segs) if (s.id !== id && s.start > cur.start) max = Math.min(max, s.start)
+  return Math.min(max, Math.max(ms, cur.start + 20))
+}
+
 /** Snap a time to the nearest candidate within tolerance (cue boundaries / playhead). */
 export function snapTime(ms: number, candidates: number[], tol: number): number {
   let best = ms

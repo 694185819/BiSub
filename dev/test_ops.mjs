@@ -1,4 +1,4 @@
-import { splitSegmentText, mergeSegments, findCueAt, similarity, normView, cueView, zoomView, syncBoundTimes, wordsSpan, snapTime } from '../app/src/ops.ts'
+import { splitSegmentText, mergeSegments, findCueAt, similarity, normView, cueView, zoomView, syncBoundTimes, wordsSpan, snapTime, clampEdge } from '../app/src/ops.ts'
 
 function eq(a, b, msg) {
   if (a !== b && JSON.stringify(a) !== JSON.stringify(b)) {
@@ -73,3 +73,15 @@ eq(snapTime(1000, [900, 1200], 50), 1000, '不在容差内不吸附')
 eq(snapTime(1040, [1000], 50), 1000, '在容差内吸到 1000')
 eq(snapTime(1040, [1000, 1030], 50), 1030, '吸最近的那个')
 eq(snapTime(1040, [], 50), 1040, '无候选不变')
+
+// clampEdge (overlap protection)
+const cs = [
+  { id: 'a', start: 0, end: 1000, text: '' },
+  { id: 'b', start: 1500, end: 2000, text: '' },
+  { id: 'c', start: 3000, end: 4000, text: '' },
+]
+eq(clampEdge(cs, 'b', 'start', 1200), 1200, '前后不重叠 → 允许')
+eq(clampEdge(cs, 'b', 'start', 900), 1000, 'start 不能超过前一句 end')
+eq(clampEdge(cs, 'b', 'end', 3200), 3000, 'end 不能越过下一句 start')
+eq(clampEdge(cs, 'b', 'end', 100), 1520, 'end 至少 start+20')
+eq(clampEdge(cs, 'a', 'start', -100), 0, 'start 不 < 0')

@@ -93,3 +93,5 @@ canvas.wave { width: 100%; height: 138px; display: block; border-radius: 6px; cu
 .rrow .new { color: #9fd39f; flex: 1; }
 .rrow .conf { color: var(--dim); font-size: 11px; }
 .empty { color: var(--dim); padding: 40px; text-align: center; }
+.cues tr.pending td { background: rgba(214,130,60,0.12); }
+.cues tr.pending td.idx { color: #e0b36a; }

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { splitSegmentText, mergeSegments, findCueAt, similarity, normView, cueView, zoomView, syncBoundTimes, wordsSpan, snapTime } from './ops'
+import { splitSegmentText, mergeSegments, findCueAt, similarity, normView, cueView, zoomView, syncBoundTimes, wordsSpan, snapTime, clampEdge } from './ops'
 
 declare global {
   interface Window {
@@ -7,7 +7,7 @@ declare global {
   }
 }
 
-type Seg = { id: string; start: number; end: number; text: string; words?: any[] }
+type Seg = { id: string; start: number; end: number; text: string; words?: any[]; flag?: string; orig?: string }
 type Track = { id: string; role: string; language: string; name: string; segments: Seg[]; source?: string }
 type Project = {
   version: number
@@ -487,6 +487,36 @@ export default function App() {
     } catch (e: any) { setErr(String(e)); setBusy('') }
   }, [recipe, model, lang, hotwords, activeTrack])
 
+  const runSnapVoice = useCallback(async () => {
+    const pr = projectRef.current
+    if (!pr) return
+    setBusy('贴语音（VAD）…'); setErr('')
+    try {
+      const temp = pathsRef.current?.temp || 'C:/Windows/Temp'
+      const pin = temp + '/bisub-snap-in.json'
+      const pout = temp + '/bisub-snap-out.json'
+      await window.bsub.writeFile(pin, JSON.stringify(pr))
+      const args = ['snap-voice', pin, '--track', activeTrack, '--out', pout]
+      if (selectedRef.current.length) args.push('--ids', selectedRef.current.join(','))
+      const r = await window.bsub.runCore(args)
+      if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
+      const rr = await window.bsub.readFile(pout)
+      if (!rr.ok) throw new Error(rr.error)
+      setProject(JSON.parse(rr.text))
+      setBusy('贴语音完成：调整 ' + (r.json.count || 0) + ' 条')
+    } catch (e: any) { setErr(String(e)); setBusy('') }
+  }, [activeTrack])
+
+  const togglePending = useCallback(() => {
+    if (!selected.length) return
+    mutate((p) => {
+      const t = p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
+      const picked = t.segments.filter((s) => selected.includes(s.id))
+      const anyNot = picked.some((s) => s.flag !== 'pending')
+      for (const s of picked) { if (anyNot) s.flag = 'pending'; else delete s.flag }
+    })
+  }, [selected, activeTrack, mutate])
+
   const applyHeard = useCallback((f: any) => {
     mutate((p) => {
       const t = p.tracks.find((x) => x.id === activeTrack) || p.tracks[0]
@@ -830,8 +860,8 @@ export default function App() {
       const s = tr?.segments.find((x) => x.id === segId)
       if (s) {
         const oldStart = s.start, oldEnd = s.end
-        if (edge === 'start') s.start = Math.min(ms, s.end - 20)
-        else s.end = Math.max(ms, s.start + 20)
+        if (edge === 'start') s.start = clampEdge(tr.segments, segId, 'start', Math.min(ms, s.end - 20))
+        else s.end = clampEdge(tr.segments, segId, 'end', Math.max(ms, s.start + 20))
         syncBoundTimes(next, tr.id, segId, oldStart, oldEnd)
       }
       return next
@@ -946,6 +976,7 @@ export default function App() {
       else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo() }
       else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'b') { e.preventDefault(); splitAtPlayhead() }
       else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'c') { e.preventDefault(); mergeSelected() }
+      else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'f') { e.preventDefault(); togglePending() }
       else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected() }
       else if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomBy(0.5) }
       else if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomBy(2) }
@@ -983,7 +1014,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [togglePlay, undo, redo, splitAtPlayhead, mergeSelected, deleteSelected, zoomBy, focusCue])
+  }, [togglePlay, undo, redo, splitAtPlayhead, mergeSelected, deleteSelected, zoomBy, focusCue, togglePending])
 
   useEffect(() => {
     const onFocusIn = (ev: FocusEvent) => {
@@ -1022,6 +1053,8 @@ export default function App() {
           ovs.push({ track: t.id, start: s.start, old: s.text, new: patch.text })
         }
       }
+      if (patch.start !== undefined) patch = { ...patch, start: clampEdge(t.segments, id, 'start', patch.start) }
+      if (patch.end !== undefined) patch = { ...patch, end: clampEdge(t.segments, id, 'end', patch.end) }
       const oldStart = s.start, oldEnd = s.end
       Object.assign(s, patch)
       if (patch.start !== undefined || patch.end !== undefined) syncBoundTimes(p, t.id, s.id, oldStart, oldEnd)
@@ -1141,6 +1174,8 @@ export default function App() {
             <button onClick={() => runQa(false)} disabled={!project} title="结构检查：空文本 / 重叠 / 重复文字 / 时长<=0">检查</button>
             <button onClick={() => runQa(true)} disabled={!project || !selected.length} title="对选中的行做 ASR 校对（未识别 / 与识别不符）">校对(识别)</button>
             <button onClick={runCompare} disabled={!project || !selected.length || !!busy} title="对所选行用两种预处理各识别一遍，并排比较">A/B对比</button>
+            <button onClick={runSnapVoice} disabled={!project || !!busy} title="用 VAD 语音边界贴合所选句的起止（不选=整轨）">贴语音</button>
+            <button onClick={togglePending} disabled={!selected.length} title="把所选句标为待定 / 取消（F）">待定</button>
           </div>
 
           <div className="list">
@@ -1338,8 +1373,8 @@ const CueRow = React.memo(function CueRow(props: {
   useEffect(() => { setSt(fmtShort(s.start)) }, [s.start])
   useEffect(() => { setEn(fmtShort(s.end)) }, [s.end])
   return (
-    <tr className={(selected ? 'sel ' : '') + (isCur ? 'cur' : '')} onClick={props.onClick}>
-      <td className="idx">{i + 1}</td>
+    <tr className={(selected ? 'sel ' : '') + (isCur ? 'cur ' : '') + (s.flag === 'pending' ? 'pending' : '')} onClick={props.onClick}>
+      <td className="idx">{s.flag === 'pending' ? '⚑' : ''}{i + 1}</td>
       <td><input className="tin" value={st} onChange={(e) => setSt(e.target.value)} onBlur={() => props.onChangeStart(st)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} /></td>
       <td><input className="tin" value={en} onChange={(e) => setEn(e.target.value)} onBlur={() => props.onChangeEnd(en)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} /></td>
       <td>
