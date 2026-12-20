@@ -24,7 +24,7 @@ KANJI = re.compile(r"[\u4e00-\u9fff]")
 KANA = re.compile(r"[\u3040-\u30ff]")
 
 CLAUSE_END = "。、！？!?⋯"
-PARTICLE = "をにがはでとへものけどしなよねさからまでわぞぜ"
+PARTICLE = "をにがはでとへものけどしなよねさかまでわぞぜ"
 HONORIFIC_ENDS = ("ちゃん", "さん", "くん", "様", "殿", "君")
 JP_FS = 37.0
 ANN_Y = 1050
@@ -128,11 +128,24 @@ def split_foreign(text, k, weights):
             if p <= prev or p >= n:
                 continue
             left, right = text[p - 1], text[p]
+            if not text[prev:p].strip() or not text[p:n].strip():
+                continue  # 不产生空的/只剩空白的切片
             sc = -abs(p - target) * 0.8
             if left in CLAUSE_END:
                 sc += 6
+            # 原字幕里的换行多数只是排版折行；只有像「换说话人 / 新句」时才当作强边界：
+            # 下一行以 (五月) / ≪… 这种说话人标记开头，或上一行以句末标点结束
+            if left == "\n" or right == "\n":
+                _rest = text[p:].lstrip()
+                if _rest[:1] in "([（≪［【":
+                    sc += 14
+                elif left in CLAUSE_END or right in CLAUSE_END:
+                    sc += 8
+            # 不要切在括号注记（如 (五月)）中间
+            if (text.count("(", 0, p) - text.count(")", 0, p) + text.count("（", 0, p) - text.count("）", 0, p)) > 0:
+                sc -= 20
             if right == " ":
-                sc += 4
+                sc += 5
             if left == " ":
                 sc += 3
             if right in PARTICLE:
@@ -152,10 +165,12 @@ def split_foreign(text, k, weights):
             if sc > best_score:
                 best, best_score = p, sc
         if best is None:
-            best = min(n - 1, max(prev + 1, int(round(target))))
+            break
         parts.append(text[prev:best].strip())
         prev = best
     parts.append(text[prev:].strip())
+    while len(parts) < k:
+        parts.append("")
     return parts
 
 
