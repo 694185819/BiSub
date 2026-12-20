@@ -60,12 +60,17 @@ def cmd_parse_sub(a):
     text = _read_text(a.file)
     ext = os.path.splitext(a.file)[1].lower()
     if ext in (".ass", ".ssa"):
+        import re as _re
         parsed = assmod.parse_ass(text)
         segs = [{"start": e["start"], "end": e["end"], "text": e["text"], "style": e["style"]}
                 for e in parsed["events"]]
         dia, ann = load_foreign(parsed["events"])
-        out({"format": "ass", "styles": list(parsed["styles"].keys()), "segments": segs,
-             "dialogue": dia, "annotations": ann})
+        mx = _re.search(r"(?mi)^PlayResX:\s*(\d+)", text)
+        my = _re.search(r"(?mi)^PlayResY:\s*(\d+)", text)
+        out({"format": "ass", "styles": list(parsed["styles"].keys()), "styleDefs": parsed["styles"],
+             "playResX": int(mx.group(1)) if mx else 1920,
+             "playResY": int(my.group(1)) if my else 1080,
+             "segments": segs, "dialogue": dia, "annotations": ann})
     else:
         segs = srtmod.parse_srt(text)
         out({"format": "srt", "segments": segs, "dialogue": segs, "annotations": []})

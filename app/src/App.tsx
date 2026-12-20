@@ -39,6 +39,70 @@ function guessLangFromSegs(arr: any[]): string {
 
 const DEFAULT_OUTSTYLE = { name: '副轨', fontname: 'Microsoft YaHei', fontsize: 40, primary: '&H00FFFFFF', outlineColor: '&H00000000', outline: 2, shadow: 0, bold: false, alignment: 2, marginV: 20 }
 
+// ---- ASS 样式 → CSS（让视频上的字幕预览按 ASS 样式渲染，接近 Aegisub 的预览）----
+function assColorCss(v: any, fallback = 'rgba(255,255,255,1)'): string {
+  if (v === undefined || v === null || v === '') return fallback
+  let h = String(v).trim().replace(/^&?H/i, '').replace(/&$/, '')
+  if (!/^[0-9a-fA-F]+$/.test(h)) return fallback
+  if (h.length <= 6) h = '00' + h.padStart(6, '0')
+  const n = parseInt(h, 16)
+  const a = (n >>> 24) & 255, b = (n >>> 16) & 255, g = (n >>> 8) & 255, r = n & 255
+  return `rgba(${r},${g},${b},${(1 - a / 255).toFixed(3)})`
+}
+function outStyleAsAss(o: any): any {
+  return { Fontname: o.fontname, Fontsize: o.fontsize, PrimaryColour: o.primary, OutlineColour: o.outlineColor,
+    Outline: o.outline, Shadow: o.shadow, Bold: o.bold ? '-1' : '0', Alignment: o.alignment, MarginV: o.marginV,
+    MarginL: 30, MarginR: 30, BackColour: '&H64000000', Italic: '0', Spacing: '0' }
+}
+const FALLBACK_ASS_STYLE: any = { Fontname: 'Microsoft YaHei', Fontsize: 56, PrimaryColour: '&H00FFFFFF', OutlineColour: '&H00000000', BackColour: '&H64000000', Outline: 3, Shadow: 0, Bold: '-1', Italic: '0', Alignment: 2, MarginL: 30, MarginR: 30, MarginV: 30, Spacing: '0' }
+
+function AssPreview(props: { main: any; ext: any; styleDefs: any; outStyle: any; w: number; h: number; playResX: number; playResY: number }) {
+  const { w, h } = props
+  if (!w || !h) return null
+  const scale = Math.min(w / (props.playResX || 1920), h / (props.playResY || 1080))
+  const defs = props.styleDefs || {}
+  const ostyle = outStyleAsAss({ ...DEFAULT_OUTSTYLE, ...(props.outStyle || {}) })
+  const mainStyle = (props.main && (defs[props.main.style] || defs.Default || defs[Object.keys(defs)[0] || ''])) || FALLBACK_ASS_STYLE
+  const extStyle = (props.ext && props.ext.style && defs[props.ext.style]) || ostyle
+  const lines: any[] = []
+  if (props.ext && props.ext.text) lines.push({ key: 'ext', seg: props.ext, st: extStyle })
+  if (props.main && props.main.text) lines.push({ key: 'main', seg: props.main, st: mainStyle })
+  let bottomUsed = 0
+  const items = lines.map((l: any) => {
+    const st = l.st || FALLBACK_ASS_STYLE
+    const fs = Number(st.Fontsize) || 40
+    const align = Number(st.Alignment) || 2
+    const hIdx = (align - 1) % 3
+    const vIdx = Math.floor((align - 1) / 3)
+    const marginV = (Number(st.MarginV) || 0) * scale
+    const marginL = (Number(st.MarginL) || 0) * scale
+    const marginR = (Number(st.MarginR) || 0) * scale
+    const outline = Number(st.Outline) || 0
+    const shadow = Number(st.Shadow) || 0
+    const css: any = {
+      fontFamily: `'${st.Fontname || 'Microsoft YaHei'}', "Microsoft YaHei", sans-serif`,
+      fontSize: fs * scale, color: assColorCss(st.PrimaryColour, '#fff'), lineHeight: 1.15,
+      fontWeight: String(st.Bold) === '-1' ? 700 : 400, fontStyle: String(st.Italic) === '-1' ? 'italic' : 'normal',
+      paintOrder: 'stroke fill', whiteSpace: 'pre-wrap',
+      WebkitTextStroke: outline > 0 ? `${(outline * scale).toFixed(2)}px ${assColorCss(st.OutlineColour, '#000')}` : undefined,
+      letterSpacing: Number(st.Spacing) * scale || undefined,
+      textShadow: shadow > 0 ? `${(shadow * scale).toFixed(1)}px ${(shadow * scale).toFixed(1)}px ${(shadow * scale).toFixed(1)}px ${assColorCss(st.BackColour, 'rgba(0,0,0,0.6)')}` : undefined,
+    }
+    const pos: any = { textAlign: (['left', 'center', 'right'] as const)[hIdx], paddingLeft: marginL, paddingRight: marginR }
+    if (vIdx === 0) { pos.bottom = marginV + bottomUsed; bottomUsed += fs * scale * 1.2 }
+    else if (vIdx === 2) pos.top = marginV
+    else { pos.top = h / 2; pos.transform = 'translateY(-50%)' }
+    return { ...l, css, pos }
+  })
+  return (
+    <div className="assoverlay" style={{ width: w, height: h }}>
+      {items.map((it: any) => (
+        <div key={it.key} style={{ position: 'absolute', left: 0, right: 0, ...it.pos, ...it.css }}>{it.seg.text}</div>
+      ))}
+    </div>
+  )
+}
+
 const PAD = (n: number, w = 2) => String(n).padStart(w, '0')
 function fmt(ms: number) {
   ms = Math.max(0, Math.round(ms || 0))
@@ -89,6 +153,7 @@ const core = async (...args: string[]) => {
 
 export default function App() {
   const [media, setMedia] = useState<{ path: string; duration: number; audioTracks: number; audioTrack: number; isProxy?: boolean } | null>(null)
+  const [vidBox, setVidBox] = useState({ w: 0, h: 0 })
   const [project, setProject] = useState<Project | null>(null)
   const [activeTrack, setActiveTrack] = useState('main')
   const [selected, setSelected] = useState<string[]>([])
@@ -137,6 +202,17 @@ export default function App() {
   const [hip, setHip] = useState(-1)
   const [proxy, setProxy] = useState<string | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  useEffect(() => {
+    const v = videoRef.current
+    if (!v) return
+    const upd = () => setVidBox((b) => (b.w === v.clientWidth && b.h === v.clientHeight ? b : { w: v.clientWidth, h: v.clientHeight }))
+    upd()
+    v.addEventListener('loadedmetadata', upd)
+    let ro: ResizeObserver | null = null
+    if (typeof ResizeObserver !== 'undefined') { ro = new ResizeObserver(upd); ro.observe(v) }
+    window.addEventListener('resize', upd)
+    return () => { v.removeEventListener('loadedmetadata', upd); window.removeEventListener('resize', upd); if (ro) ro.disconnect() }
+  }, [media])
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const playingRef = useRef(false)
   const curRef = useRef(0)
@@ -362,6 +438,7 @@ export default function App() {
       const all: any[] = res.segments || []
       const dialogue: any[] = res.dialogue || all
       const anns: any[] = res.annotations || []
+      const styleDefs = (res as any).styleDefs || null
       const isBilingual = res.format === 'ass' && res.styles?.includes('中文') && res.styles?.includes('日文')
       let mainSegs: any[] = []
       let extSegs: any[] = []
@@ -382,13 +459,19 @@ export default function App() {
         mainLang = 'zh'
         extLang = 'ja'
       } else {
-        mainSegs = dialogue
+        // 保留每条字幕的原始 ASS 样式名（预览按样式渲染 / 回写用）
+        mainSegs = dialogue.map((e: any) => {
+          if (e.style) return e
+          const raw = all.find((x: any) => x.start === e.start && x.end === e.end && x.style)
+          return raw ? { ...e, style: raw.style } : e
+        })
       }
       const toSegs = (arr: any[], prefix: string) => arr.map((e, i) => ({ id: `${prefix}-${PAD(i + 1, 4)}`, start: e.start, end: e.end, text: e.text, orig: e.origText ?? e.text, ...(e.style ? { style: e.style } : {}) }))
       let needAlign = false
       setProject((prev) => {
         const base: Project = prev || { version: 1, media: { path: '', duration: 0 }, tracks: [], bindings: [], asr: {}, overrides: [] }
         const next: Project = JSON.parse(JSON.stringify(base))
+        if (styleDefs) { (next as any).styleDefs = styleDefs; (next as any).playResX = (res as any).playResX || 1920; (next as any).playResY = (res as any).playResY || 1080 }
         if (mainSegs.length) {
           let mt = next.tracks.find((t) => t.id === 'main')
           if (!mt) { mt = { id: 'main', role: 'main', language: mainLang, name: '主轨', segments: [] }; next.tracks.unshift(mt) }
@@ -1585,10 +1668,8 @@ export default function App() {
                   </div>
                 )}
                 {media && (activeMainSeg?.text || activePreviewExt?.text) && (
-                  <div className="suboverlay">
-                    {activeMainSeg?.text && <div className="sub-main">{activeMainSeg.text}</div>}
-                    {activePreviewExt?.text && <div className="sub-ext">{activePreviewExt.text}</div>}
-                  </div>
+                  <AssPreview main={activeMainSeg} ext={activePreviewExt} styleDefs={(project as any)?.styleDefs} outStyle={(project as any)?.outStyle}
+                    w={vidBox.w} h={vidBox.h} playResX={(project as any)?.playResX || 1920} playResY={(project as any)?.playResY || 1080} />
                 )}
               </>
             ) : (
