@@ -134,6 +134,7 @@ export default function App() {
   const playingRef = useRef(false)
   const curRef = useRef(0)
   const selAnchor = useRef<string | null>(null)
+  const dragSelRef = useRef<{ anchor: string; list: 'main' | 'active'; moved: boolean } | null>(null)
   const pathsRef = useRef<any>(null)
   const modeRef = useRef({ peaks: null as any, project: null as any, activeTrack: 'main', view: null as any, selected: [] as string[], spec: null as any, specMode: false })
   const specCacheRef = useRef<{ ref: any; canvas: HTMLCanvasElement } | null>(null)
@@ -1387,6 +1388,48 @@ export default function App() {
     } else { selAnchor.current = id; setSelected([id]); const sg = arr.find((s) => s.id === id); if (sg) focusCue(sg) }
   }
 
+  // 行点击 / 拖动多选：单击只选行（不进入输入框），按住鼠标滑过多行 → 选一段
+  const rowDown = (id: string, e: React.MouseEvent, list: 'main' | 'active') => {
+    if (e.button !== 0) return
+    e.preventDefault()
+    const ae = document.activeElement as HTMLElement | null
+    if (ae && ae.tagName === 'INPUT') ae.blur()
+    clickRow(id, e, list === 'main' ? (mainTrack?.segments || []) : segs)
+    dragSelRef.current = { anchor: selAnchor.current || id, list, moved: false }
+    if (!e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      const sg = (list === 'main' ? mainTrack?.segments : segs)?.find((s: any) => s.id === id)
+      if (sg) seek(sg.start)
+    }
+  }
+
+  useEffect(() => {
+    const onMove = (ev: MouseEvent) => {
+      const d = dragSelRef.current
+      if (!d) return
+      const el = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null
+      const tr = (el && el.closest ? el.closest('tr[data-id]') : null) as HTMLElement | null
+      if (!tr) return
+      const id = tr.getAttribute('data-id') || ''
+      const pr = projectRef.current
+      if (!pr) return
+      const arr = d.list === 'main'
+        ? ((pr.tracks.find((t: any) => t.role === 'main') || pr.tracks[0] || {}).segments || [])
+        : ((pr.tracks.find((t: any) => t.id === activeTrackRef.current) || pr.tracks[0] || {}).segments || [])
+      const a = arr.findIndex((s: any) => s.id === d.anchor), b = arr.findIndex((s: any) => s.id === id)
+      if (a < 0 || b < 0) return
+      const [lo, hi] = a < b ? [a, b] : [b, a]
+      const ids = arr.slice(lo, hi + 1).map((s: any) => s.id)
+      d.moved = true
+      const cur = selectedRef.current || []
+      if (cur.length === ids.length && cur.every((x: string, i: number) => x === ids[i])) return
+      setSelected(ids)
+    }
+    const onUp = () => { dragSelRef.current = null }
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    return () => { window.removeEventListener('mousemove', onMove); window.removeEventListener('mouseup', onUp) }
+  }, [])
+
   const updateSeg = (id: string, patch: Partial<Seg>, snap = true, trackId?: string) => {
     mutate((p) => {
       const tid = trackId || activeTrack
@@ -1565,7 +1608,7 @@ export default function App() {
           <button onClick={() => setView(null)} title="显示整段音频">全览</button>
           <button onClick={() => { const sg = segs.find((s) => selected.includes(s.id)) || activeSeg; if (sg) { focusCue(sg); seek(sg.start) } }} title="把视窗缩到所选句">定位所选</button>
           <button onClick={() => setSpecMode((v) => !v)} title="切换 波形 / 频谱（辅音、气声看频谱更清楚）">{specMode ? '波形视图' : '频谱视图'}</button>
-          <span>空格 播放所选（到所选结尾自动停）· B 拆分 · C 合并 · Del 删除 · Ctrl+Z/Y 撤销 · Ctrl/Shift 多选</span>
+          <span>空格 播放所选（到所选结尾自动停）· B 拆分 · C 合并 · Del 删除 · Ctrl+Z/Y 撤销 · 按住鼠标拖动 / Shift / Ctrl 多选 · 双击行内文本可编辑</span>
           <span>↑↓ 换句 · Alt+←→ 微调 start 10ms（+Shift 改 end）· Ctrl+S 保存 · Ctrl+Shift+S 另存</span>
         </div>
         <canvas ref={canvasRef} className="wave" onMouseDown={onCanvasDown} onContextMenu={(e) => e.preventDefault()} />
@@ -1665,7 +1708,8 @@ export default function App() {
                   {mainTrack.segments.map((s, i) => {
                     const e = extByStart.get(s.start)
                     return (
-                      <tr key={s.id} className={(selected.includes(s.id) ? 'sel ' : '') + (activeMainSeg?.id === s.id ? 'cur' : '')} onClick={(ev) => { clickRow(s.id, ev, mainTrack.segments); if (!ev.shiftKey && !ev.ctrlKey && !ev.metaKey) seek(s.start) }}>
+                      <tr key={s.id} data-id={s.id} className={(selected.includes(s.id) ? 'sel ' : '') + (activeMainSeg?.id === s.id ? 'cur' : '')} onMouseDown={(ev) => rowDown(s.id, ev, 'main')}
+                        onDoubleClick={(ev) => { const el = (ev.target as HTMLElement).closest('input'); if (el) (el as HTMLInputElement).focus() }}>
                         <td className="idx">{i + 1}</td>
                         <td className="tin" style={{ fontFamily: 'Consolas,monospace' }}>{fmtShort(s.start)}</td>
                         <td className="tin" style={{ fontFamily: 'Consolas,monospace' }}>{fmtShort(s.end)}</td>
@@ -1691,7 +1735,7 @@ export default function App() {
                 <tbody>
                   {segs.map((s, i) => (
                     <CueRow key={s.id} s={s} i={i} selected={selected.includes(s.id)} isCur={activeSeg?.id === s.id}
-                      onClick={(e) => { clickRow(s.id, e); seek(s.start) }}
+                      onRowDown={(e) => rowDown(s.id, e, 'active')}
                       onChangeText={(v) => updateSeg(s.id, { text: v })}
                       onChangeStart={(v) => { const ms = parseTime(v); if (ms !== null) updateSeg(s.id, { start: Math.min(ms, s.end - 1) }) }}
                       onChangeEnd={(v) => { const ms = parseTime(v); if (ms !== null) updateSeg(s.id, { end: Math.max(ms, s.start + 1) }) }}
@@ -1867,7 +1911,7 @@ export default function App() {
 
 const CueRow = React.memo(function CueRow(props: {
   s: Seg; i: number; selected: boolean; isCur: boolean
-  onClick: (e: React.MouseEvent) => void
+  onRowDown: (e: React.MouseEvent) => void
   onChangeText: (v: string) => void
   onChangeStart: (v: string) => void
   onChangeEnd: (v: string) => void
@@ -1881,7 +1925,8 @@ const CueRow = React.memo(function CueRow(props: {
   useEffect(() => { setSt(fmtShort(s.start)) }, [s.start])
   useEffect(() => { setEn(fmtShort(s.end)) }, [s.end])
   return (
-    <tr className={(selected ? 'sel ' : '') + (isCur ? 'cur ' : '') + (s.flag === 'pending' ? 'pending' : '')} onClick={props.onClick}>
+    <tr data-id={s.id} className={(selected ? 'sel ' : '') + (isCur ? 'cur ' : '') + (s.flag === 'pending' ? 'pending' : '')} onMouseDown={props.onRowDown}
+      onDoubleClick={(e) => { const el = (e.target as HTMLElement).closest('input'); if (el) (el as HTMLInputElement).focus() }}>
       <td className="idx">{s.flag === 'pending' ? '⚑' : ''}{i + 1}</td>
       <td><input className="tin" value={st} onChange={(e) => setSt(e.target.value)} onBlur={() => props.onChangeStart(st)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} /></td>
       <td><input className="tin" value={en} onChange={(e) => setEn(e.target.value)} onBlur={() => props.onChangeEnd(en)} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }} /></td>

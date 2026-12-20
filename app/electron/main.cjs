@@ -228,16 +228,33 @@ function createWindow() {
         app.quit()
       }, 6500)
     }
+    if (argValue('--selftest-dragsel') === '1') {
+      const wcd = win.webContents
+      const sld = (ms) => new Promise((r) => setTimeout(r, ms))
+      setTimeout(async () => {
+        try {
+          const a = await wcd.executeJavaScript("(() => { const rows=[...document.querySelectorAll('table.cues tbody tr')]; const inp=rows[2].querySelector('input.ttext'); if(inp) inp.focus(); inp && inp.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0})); const st=window.__bsub.state(); return {sel: st.selected.length, active: document.activeElement.tagName} })()")
+          console.log('[selftest-dragsel] singleClick ' + JSON.stringify(a))
+          await sld(200)
+          console.log('[selftest-dragsel] singleClickAfter sel=' + JSON.stringify(await wcd.executeJavaScript('window.__bsub.state().selected.length')))
+          const b = await wcd.executeJavaScript("(() => { const rows=[...document.querySelectorAll('table.cues tbody tr')]; const r1=rows[1].getBoundingClientRect(), r2=rows[6].getBoundingClientRect(); rows[1].querySelector('td').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0})); window.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,clientX:Math.round(r2.left+20),clientY:Math.round(r2.top+r2.height/2)})); window.dispatchEvent(new MouseEvent('mouseup',{bubbles:true})); return {from: Math.round(r1.top), to: Math.round(r2.top)} })()")
+          await sld(300)
+          const c = await wcd.executeJavaScript("(() => { const st=window.__bsub.state(); return {sel: st.selected.length, first: st.selected[0], last: st.selected[st.selected.length-1]} })()")
+          console.log('[selftest-dragsel] afterDrag ' + JSON.stringify(b) + ' ' + JSON.stringify(c))
+        } catch (e) { console.log('[selftest-dragsel] ERR ' + e) }
+        app.quit()
+      }, 6500)
+    }
     if (argValue('--selftest-multisel') === '1') {
       const wcm = win.webContents
       const slm = (ms) => new Promise((r) => setTimeout(r, ms))
       setTimeout(async () => {
         try {
-          const r0 = await wcm.executeJavaScript("(() => { const rows=[...document.querySelectorAll('table.cues tbody tr')]; const ev=(el,o)=>el.dispatchEvent(new MouseEvent('click',Object.assign({bubbles:true,cancelable:true},o))); ev(rows[0].querySelector('td')); ev(rows[3].querySelector('td'),{shiftKey:true}); return {rows: rows.length} })()")
+          const r0 = await wcm.executeJavaScript("(() => { const rows=[...document.querySelectorAll('table.cues tbody tr')]; const ev=(el,o)=>el.dispatchEvent(new MouseEvent('mousedown',Object.assign({bubbles:true,cancelable:true,button:0},o))); ev(rows[0].querySelector('td')); ev(rows[3].querySelector('td'),{shiftKey:true}); return {rows: rows.length} })()")
           await slm(400)
           const r1 = await wcm.executeJavaScript("(() => { const st=window.__bsub.state(); return {sel: st.selected.length, first: st.selected[0], last: st.selected[st.selected.length-1]} })()")
           console.log('[selftest-multisel] afterShiftClick ' + JSON.stringify(r0) + ' ' + JSON.stringify(r1))
-          await wcm.executeJavaScript("(() => { const rows=[...document.querySelectorAll('table.cues tbody tr')]; rows[4].querySelector('td').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,ctrlKey:true})); return 1 })()")
+          await wcm.executeJavaScript("(() => { const rows=[...document.querySelectorAll('table.cues tbody tr')]; rows[4].querySelector('td').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0,ctrlKey:true})); return 1 })()")
           await slm(200)
           const r2 = await wcm.executeJavaScript("(() => window.__bsub.state().selected.length)()")
           console.log('[selftest-multisel] afterCtrlClick sel=' + r2)
@@ -253,7 +270,7 @@ function createWindow() {
       const sla = (ms) => new Promise((r) => setTimeout(r, ms))
       setTimeout(async () => {
         try {
-          const r0 = await wca.executeJavaScript("(() => { const trs=[...document.querySelectorAll('table.cues tbody tr')]; const tr=trs.find(x=>[...x.querySelectorAll('input.ttext')].some(i=>i.value.trim()==='做了？')); if(!tr) return {found:false}; tr.querySelector('td').click(); const inp=tr.querySelectorAll('input.ttext')[1]; return {found:true, secDisabled: inp? inp.disabled : null, ph: inp? inp.placeholder : null} })()")
+          const r0 = await wca.executeJavaScript("(() => { const trs=[...document.querySelectorAll('table.cues tbody tr')]; const tr=trs.find(x=>[...x.querySelectorAll('input.ttext')].some(i=>i.value.trim()==='做了？')); if(!tr) return {found:false}; tr.querySelector('td').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0})); const inp=tr.querySelectorAll('input.ttext')[1]; return {found:true, secDisabled: inp? inp.disabled : null, ph: inp? inp.placeholder : null} })()")
           await sla(500)
           const r1 = await wca.executeJavaScript("(() => { const ii=[...document.querySelectorAll('input.edittext')]; const st=window.__bsub.state(); return {n:ii.length, vals:ii.map(x=>x.value), ph:ii.map(x=>x.placeholder), sel:st.selected} })()")
           console.log('[selftest-addsec] selected ' + JSON.stringify(r0) + ' editbox=' + JSON.stringify(r1))
@@ -270,7 +287,7 @@ function createWindow() {
       const slt2 = (ms) => new Promise((r) => setTimeout(r, ms))
       setTimeout(async () => {
         try {
-          const info = await wct2.executeJavaScript("(() => { const tr=document.querySelector('table.cues tbody tr'); const inp=tr.querySelectorAll('input.ttext')[0]; inp.focus(); inp.click(); return {val: inp.value, tag: document.activeElement.tagName, cls: inp.className} })()")
+          const info = await wct2.executeJavaScript("(() => { const tr=document.querySelector('table.cues tbody tr'); const inp=tr.querySelectorAll('input.ttext')[0]; inp.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0})); inp.focus(); return {val: inp.value, tag: document.activeElement.tagName, cls: inp.className} })()")
           console.log('[selftest-type] focused ' + JSON.stringify(info))
           await slt2(300)
           wct2.sendInputEvent({ type: 'keyDown', keyCode: 'A' })
@@ -296,7 +313,7 @@ function createWindow() {
       const sle = (ms) => new Promise((r) => setTimeout(r, ms))
       setTimeout(async () => {
         try {
-          await wce.executeJavaScript("(() => { const tr=document.querySelector('table.cues tbody tr'); tr.querySelector('td').click(); return 1 })()")
+          await wce.executeJavaScript("(() => { const tr=document.querySelector('table.cues tbody tr'); tr.querySelector('td').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0})); return 1 })()")
           await sle(400)
           const a = await wce.executeJavaScript("(() => { const ii=[...document.querySelectorAll('input.edittext')]; const st=window.__bsub.state(); return ii.length ? {vals: ii.map(x=>x.value), sel:st.selected, times:[...document.querySelectorAll('input.edit-time')].map(x=>x.value), lab:[...document.querySelectorAll('.editlab')].map(x=>x.textContent)} : null })()")
           console.log('[selftest-editbox] after-select ' + JSON.stringify(a))
