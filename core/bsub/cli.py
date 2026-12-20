@@ -62,8 +62,8 @@ def cmd_parse_sub(a):
     if ext in (".ass", ".ssa"):
         import re as _re
         parsed = assmod.parse_ass(text)
-        segs = [{"start": e["start"], "end": e["end"], "text": e["text"], "style": e["style"]}
-                for e in parsed["events"]]
+        segs = [{"start": e["start"], "end": e["end"], "text": e["text"], "style": e["style"],
+                 "raw": e.get("raw", e["text"])} for e in parsed["events"]]
         dia, ann = load_foreign(parsed["events"])
         mx = _re.search(r"(?mi)^PlayResX:\s*(\d+)", text)
         my = _re.search(r"(?mi)^PlayResY:\s*(\d+)", text)

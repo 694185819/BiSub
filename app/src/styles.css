@@ -116,3 +116,6 @@ canvas.wave { width: 100%; height: 138px; display: block; border-radius: 6px; cu
 
 /* ASS 样式预览：覆盖层与视频画面同尺寸，逐行按 ASS 样式定位 */
 .assoverlay { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; overflow: hidden; }
+
+/* JASSUB (libass) 字幕画布：位置/大小由 JASSUB 自己按视频框设置 */
+.jassub-canvas { position: absolute; pointer-events: none; }

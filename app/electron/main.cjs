@@ -189,6 +189,7 @@ function createWindow() {
     win.loadFile(path.join(APP_DIR, 'dist', 'index.html'))
   }
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' } })
+  win.webContents.on('console-message', (_e, _level, message) => { try { if (String(message).includes('jassub')) console.log('[console] ' + String(message).slice(0, 600)) } catch {} })
   win.webContents.once('did-finish-load', () => {
     const payload = { media: argValue('--open'), sub: argValue('--sub'), project: argValue('--project'),
       bilingual: argValue('--bilingual') === '1', at: argValue('--seek'), spec: argValue('--spec') === '1' }
@@ -227,6 +228,46 @@ function createWindow() {
         } catch (e) { console.log('[selftest-patch] ERR ' + e) }
         app.quit()
       }, 6500)
+    }
+    if (argValue('--selftest-jass4') === '1') {
+      const wcj = win.webContents
+      setTimeout(async () => {
+        try {
+          const r = await wcj.executeJavaScript("(async()=>{ try { const j=window.__jass; await j.ready; const t=(window.__previewAss||'').replaceAll('方正准圆_GBK','FZZhunYuan_GB18030'); await j.renderer.setTrack(t); const v=document.querySelector('video'); await j.manualRender({mediaTime:v.currentTime,width:v.videoWidth,height:v.videoHeight},true); const cap=await j.renderer._drawCapture(46); let n=0; if(cap&&cap.data){for(let i=3;i<cap.data.length;i+=4) if(cap.data[i]>0)n++;} return JSON.stringify({nnz:n, w:cap&&cap.width,h:cap&&cap.height}) } catch(e){ return 'ERR '+e.name+': '+e.message } })()")
+          console.log('[selftest-jass4] ' + r)
+        } catch(e) { console.log('[selftest-jass4] ERR '+e) }
+        setTimeout(() => app.quit(), 2000)
+      }, 11000)
+    }
+    if (argValue('--selftest-jass3') === '1') {
+      const wcj = win.webContents
+      setTimeout(async () => {
+        try {
+          const r = await wcj.executeJavaScript("(async()=>{ let o={q:typeof window.queryLocalFonts}; try { o.perm=(await navigator.permissions.query({name:'local-fonts'})).state } catch(e){ o.permErr=e.name+': '+e.message } try { const fl=await window.queryLocalFonts(); o.count=fl.length; o.sample=fl.slice(0,3).map(x=>x.family+'/'+x.style); const names=['方正准圆_GBK','华康娃娃体W5(P)','DFMaruGothic-SB','方正粗圆_GBK','DFPMaruMoji-SL','华康少女文字W5(P)','@方正大标宋_GBK','@方正大黑_GBK','@方正综艺_GBK','方正小标宋_GBK','方正大黑_GBK','@方正准圆_GBK','华康少女文字W5(P)']; const nrm=x=>String(x||'').toLowerCase().replace(/[\\s_\\-()（）@]/g,''); o.want=names.map(w=>{const k=nrm(w).replace(/(gbk|gb18030|gb2312|w5|p)$/g,''); const c=fl.filter(x=>nrm(x.fullName).includes(k)||nrm(x.family).includes(k)).slice(0,3); return w+' => '+c.map(x=>x.family+'|'+x.fullName+'|'+x.style).join(' , ')}) } catch(e){ o.err=e.name+': '+e.message } return JSON.stringify(o) })()")
+          console.log('[selftest-jass3] ' + r)
+        } catch (e) { console.log('[selftest-jass3] ERR ' + e) }
+        app.quit()
+      }, 7000)
+    }
+    if (argValue('--selftest-jass2') === '1') {
+      const wcj = win.webContents
+      setTimeout(async () => {
+        try {
+          const r = await wcj.executeJavaScript("(async()=>{ try { const j=window.__jass; await j.ready; let out={}; try { await j.renderer.setTrack('test'); out.small='ok' } catch(e){ out.small=e.name+': '+e.message } ; try { await j.renderer.setTrack(window.__previewAss||''); out.big='ok' } catch(e){ out.big=e.name+': '+e.message }; return JSON.stringify(out) } catch(e){ return 'ERR '+e } })()")
+          console.log('[selftest-jass2] ' + r)
+        } catch (e) { console.log('[selftest-jass2] ERR ' + e) }
+        app.quit()
+      }, 9000)
+    }
+    if (argValue('--selftest-jass') === '1') {
+      const wcj = win.webContents
+      setTimeout(async () => {
+        try {
+          const r = await wcj.executeJavaScript("(async () => { try { const j=window.__jass; if(!j) return 'no jass'; await j.ready; const st=await j.renderer.getStyles(); const ev=await j.renderer.getEvents(); const act=ev.filter(x=>x.Start<=46000 && x.Start+x.Duration>46000).slice(0,5); const cap=await j.renderer._drawCapture(46); let px=null; if(cap && cap.data){ let n=0; const d=cap.data; for(let i=3;i<d.length;i+=4) if(d[i]>0)n++; px={w:cap.width,h:cap.height,nnz:n}; } return JSON.stringify({st:st.slice(0,20).map(x=>x.Name||x.name||x.Fontname), act, px, has46:(window.__previewAss||'').includes('给  久等了')}) } catch(e) { return 'ERR '+e } })()")
+          console.log('[selftest-jass] ' + r)
+        } catch (e) { console.log('[selftest-jass] ERR ' + e) }
+        app.quit()
+      }, 9000)
     }
     if (argValue('--selftest-edittxt') === '1') {
       const wcf = win.webContents

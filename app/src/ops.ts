@@ -28,12 +28,15 @@ export function mergeSegments(picked: Seg[]): Seg {
   const sorted = [...picked].sort((a, b) => a.start - b.start)
   const first = sorted[0]
   const last = sorted[sorted.length - 1]
-  return {
+  const merged: Seg = {
     ...first,
     start: first.start,
     end: last.end,
     text: sorted.map((s) => s.text).filter(Boolean).join(' '),
   }
+  // 合并后文字变了：原来的行内 override 文本 (raw) 不再对应，丢掉
+  delete (merged as any).raw
+  return merged
 }
 
 /** Find the cue containing time t (with a small inner margin) for splitting. */

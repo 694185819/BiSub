@@ -1,5 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { splitSegmentText, mergeSegments, findCueAt, similarity, normView, cueView, zoomView, syncBoundTimes, wordsSpan, snapTime, clampEdge } from './ops'
+import JASSUB from 'jassub'
+import jassubWorkerUrl from 'jassub/dist/worker/worker.js?worker&url'
+import jassubWasmUrl from 'jassub/dist/wasm/jassub-worker.wasm?url'
+import jassubWasmWorkerUrl from 'jassub/dist/wasm/jassub-worker.js?url'
+import jassubModernWasmUrl from 'jassub/dist/wasm/jassub-worker-modern.wasm?url'
+import jassubModernWasmWorkerUrl from 'jassub/dist/wasm/jassub-worker-modern.js?url'
+import { buildPreviewAss } from './assprev'
 
 declare global {
   interface Window {
@@ -7,7 +14,7 @@ declare global {
   }
 }
 
-type Seg = { id: string; start: number; end: number; text: string; words?: any[]; flag?: string; orig?: string }
+type Seg = { id: string; start: number; end: number; text: string; words?: any[]; flag?: string; orig?: string; style?: string; raw?: string }
 type Track = { id: string; role: string; language: string; name: string; segments: Seg[]; source?: string }
 type Project = {
   version: number
@@ -38,6 +45,39 @@ function guessLangFromSegs(arr: any[]): string {
 }
 
 const DEFAULT_OUTSTYLE = { name: '副轨', fontname: 'Microsoft YaHei', fontsize: 40, primary: '&H00FFFFFF', outlineColor: '&H00000000', outline: 2, shadow: 0, bold: false, alignment: 2, marginV: 20 }
+
+// 从本机字体（window.queryLocalFonts）里按 ASS 的 Fontname 找字体文件，喂给 libass。
+// （JASSUB 自带的查询按 family 精确匹配，中方字体名常是中文 fullName，找不到 → 会变成豆腐块）
+async function loadLocalFontsFor(names: string[]): Promise<{ fonts: Uint8Array[]; unmatched: string[]; alias: Record<string, string> }> {
+  const q: any = (window as any).queryLocalFonts
+  const fonts: Uint8Array[] = []
+  const unmatched: string[] = []
+  const alias: Record<string, string> = {}
+  if (!q || !names.length) return { fonts, unmatched: names, alias }
+  const fl: any[] = await q()
+  const norm = (s: any) => String(s ?? '').toLowerCase().replace(/[\s_\-()（）@]/g, '')
+  const core = (s: string) => norm(s).replace(/(gbk|gb18030|gb2312|big5|win|w5|p)$/g, '')
+  const seen = new Set<string>()
+  for (const name of names) {
+    const n = norm(name), c = core(name)
+    let cands = fl.filter((f) => norm(f.fullName) === n || norm(f.family) === n)
+    if (!cands.length) cands = fl.filter((f) => norm(f.fullName).includes(c) || norm(f.family).includes(c))
+    if (!cands.length && c.length >= 3) {
+      const base = String(name).replace(/^@/, '').split(/[-_ ]/)[0]
+      const bn = norm(base)
+      if (bn.length >= 3) cands = fl.filter((f) => norm(f.family).startsWith(bn) || norm(f.fullName).startsWith(bn))
+    }
+    if (!cands.length) { unmatched.push(name); continue }
+    if (cands[0] && cands[0].family) alias[name] = String(cands[0].family)
+    for (const f of cands.slice(0, 16)) {
+      const id = (f.fullName || '') + '|' + (f.style || '')
+      if (seen.has(id)) continue
+      seen.add(id)
+      try { fonts.push(new Uint8Array(await (await f.blob()).arrayBuffer())) } catch { /* ignore */ }
+    }
+  }
+  return { fonts, unmatched, alias }
+}
 
 // ---- ASS 样式 → CSS（让视频上的字幕预览按 ASS 样式渲染，接近 Aegisub 的预览）----
 function assColorCss(v: any, fallback = 'rgba(255,255,255,1)'): string {
@@ -154,6 +194,11 @@ const core = async (...args: string[]) => {
 export default function App() {
   const [media, setMedia] = useState<{ path: string; duration: number; audioTracks: number; audioTrack: number; isProxy?: boolean } | null>(null)
   const [vidBox, setVidBox] = useState({ w: 0, h: 0 })
+  const [jassReady, setJassReady] = useState(false)
+  const [jassFail, setJassFail] = useState('')
+  const [fontAlias, setFontAlias] = useState<Record<string, string>>({})
+  const jassRef = useRef<any>(null)
+  const jassCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const [project, setProject] = useState<Project | null>(null)
   const [activeTrack, setActiveTrack] = useState('main')
   const [selected, setSelected] = useState<string[]>([])
@@ -213,6 +258,86 @@ export default function App() {
     window.addEventListener('resize', upd)
     return () => { v.removeEventListener('loadedmetadata', upd); window.removeEventListener('resize', upd); if (ro) ro.disconnect() }
   }, [media])
+  // 由工程生成 ASS（含行内 override 标签），交给 libass (JASSUB) 渲染 → 和 Aegisub 预览一致
+  const previewAss = useMemo(
+    () => (project ? buildPreviewAss(project, (project as any).outStyle || DEFAULT_OUTSTYLE, fontAlias) : ''),
+    [project, fontAlias],
+  )
+  const previewAssRef = useRef(previewAss)
+  previewAssRef.current = previewAss
+  ;(window as any).__previewAss = previewAss
+  useEffect(() => {
+    const v = videoRef.current
+    const c = jassCanvasRef.current
+    if (!media || !v || !c) return
+    let inst: any = null
+    let dead = false
+    let poll: any = null
+    try {
+      inst = new JASSUB({
+        video: v, canvas: c, subContent: previewAssRef.current || '[Script Info]\n',
+        workerUrl: jassubWorkerUrl, wasmUrl: jassubWasmUrl, wasmWorkerUrl: jassubWasmWorkerUrl,
+        modernWasmUrl: jassubModernWasmUrl, modernWasmWorkerUrl: jassubModernWasmWorkerUrl,
+        queryFonts: 'local',
+      } as any)
+      jassRef.current = inst
+      ;(window as any).__jass = inst
+      inst.ready.then(async () => {
+        if (dead) return
+        setJassReady(true)
+        // 字体是异步载入的：载入后再强制重绘几帧，否则暂停时可能一直空着
+        const kick = (ms: number) => setTimeout(() => {
+          if (dead) return
+          try {
+            inst.manualRender({ mediaTime: v.currentTime, width: v.videoWidth, height: v.videoHeight }, true).then(() => console.log('jassub kick ok t=' + v.currentTime + ' w=' + v.videoWidth + ' h=' + v.videoHeight + ' vw=' + inst._videoWidth + ' vh=' + inst._videoHeight)).catch((e: any) => console.error('jassub kick', e && (e.name + ': ' + e.message) || e))
+          } catch (e) { console.error('jassub kick sync', e) }
+        }, ms)
+        kick(500); kick(1500); kick(4000)
+        // 暂停时也定时按当前时间重绘（防止字体异步加载/seek 后 rVFC 不再触发导致画面空着）
+        poll = setInterval(() => {
+          if (dead) return
+          if (v.paused) { try { inst.manualRender({ mediaTime: v.currentTime, width: v.videoWidth, height: v.videoHeight }, true).catch(() => { /* ignore */ }) } catch { /* ignore */ } }
+        }, 800)
+        try {
+          const prj: any = projectRef.current || {}
+          const defs = prj.styleDefs || {}
+          const fnames = Array.from(new Set<string>([
+            ...Object.values(defs).map((s: any) => s && s.Fontname).filter(Boolean),
+            (prj.outStyle && prj.outStyle.fontname) || DEFAULT_OUTSTYLE.fontname,
+          ])) as string[]
+          const fr = await loadLocalFontsFor(fnames)
+          if (dead) return
+          if (fr.fonts.length) await inst.renderer._loadInitialFonts(fr.fonts)
+          setFontAlias((prev) => ({ ...prev, ...fr.alias }))
+          console.log('jassub fonts add=' + fr.fonts.length + ' unmatched=' + fr.unmatched.join(','))
+          kick(100)
+        } catch (e: any) { console.error('jassub fonts', e && (e.name + ': ' + e.message) || e) }
+      }).catch((e: any) => { if (!dead) { setJassFail(String(e)); console.error('jassub ready', e) } })
+    } catch (e: any) { setJassFail(String(e)); console.error('jassub init', e) }
+    return () => {
+      dead = true
+      if (poll) clearInterval(poll)
+      try { jassRef.current?.destroy?.() } catch { /* ignore */ }
+      jassRef.current = null
+      setJassReady(false)
+    }
+  }, [media])
+  useEffect(() => {
+    const inst = jassRef.current
+    if (!inst || !jassReady || !previewAss) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        await inst.ready
+        await inst.renderer.setTrack(previewAss)
+        if (cancelled) return
+        const v = videoRef.current
+        if (v) await inst.manualRender({ mediaTime: v.currentTime, width: v.videoWidth, height: v.videoHeight }, true)
+        console.log('jassub setTrack ok')
+      } catch (e: any) { console.error('jassub setTrack async', e && (e.name + ': ' + e.message) || e) }
+    })()
+    return () => { cancelled = true }
+  }, [previewAss, jassReady])
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const playingRef = useRef(false)
   const curRef = useRef(0)
@@ -450,7 +575,7 @@ export default function App() {
           ? all.filter((e) => e.style === '日文')
           : dialogue.map((e: any) => {
               const raw = all.find((x: any) => x.start === e.start && x.end === e.end)
-              return { ...e, origText: raw?.text ?? e.text }
+              return { ...e, origText: raw?.text ?? e.text, ...(raw?.raw ? { raw: raw.raw } : {}) }
             })
         extLang = isBilingual ? 'ja' : (guessLangFromSegs(extSegs) || (lang === 'ja' ? 'ja' : lang))
       } else if (isBilingual) {
@@ -462,11 +587,11 @@ export default function App() {
         // 保留每条字幕的原始 ASS 样式名（预览按样式渲染 / 回写用）
         mainSegs = dialogue.map((e: any) => {
           if (e.style) return e
-          const raw = all.find((x: any) => x.start === e.start && x.end === e.end && x.style)
-          return raw ? { ...e, style: raw.style } : e
+          const src = all.find((x: any) => x.start === e.start && x.end === e.end && x.style)
+          return src ? { ...e, style: src.style, raw: src.raw } : e
         })
       }
-      const toSegs = (arr: any[], prefix: string) => arr.map((e, i) => ({ id: `${prefix}-${PAD(i + 1, 4)}`, start: e.start, end: e.end, text: e.text, orig: e.origText ?? e.text, ...(e.style ? { style: e.style } : {}) }))
+      const toSegs = (arr: any[], prefix: string) => arr.map((e, i) => ({ id: `${prefix}-${PAD(i + 1, 4)}`, start: e.start, end: e.end, text: e.text, orig: e.origText ?? e.text, ...(e.style ? { style: e.style } : {}), ...(e.raw ? { raw: e.raw } : {}) }))
       let needAlign = false
       setProject((prev) => {
         const base: Project = prev || { version: 1, media: { path: '', duration: 0 }, tracks: [], bindings: [], asr: {}, overrides: [] }
@@ -952,9 +1077,10 @@ export default function App() {
       const ratio = Math.max(0.1, Math.min(0.9, (t - s.start) / (s.end - s.start)))
       const [a, b] = splitSegmentText(s.text, ratio)
       const newId = genId(tr2.segments, tr.id === 'main' ? 'm' : 'e')
+      const sStyle = s.style ? { style: s.style } : {}
       tr2.segments.splice(i, 1,
-        { id: s.id, start: s.start, end: Math.round(t), text: a },
-        { id: newId, start: Math.round(t), end: s.end, text: b })
+        { id: s.id, start: s.start, end: Math.round(t), text: a, ...sStyle },
+        { id: newId, start: Math.round(t), end: s.end, text: b, ...sStyle })
       // split the bound cue on the other track too (same text ratio)
       const bd = (p.bindings || []).find((x: any) => x.main === s.id || x.ext === s.id)
       if (bd) {
@@ -966,9 +1092,12 @@ export default function App() {
           const es = tt.segments[k]
           const [ea, eb] = splitSegmentText(es.text || '', ratio)
           const eNewId = genId(tt.segments, tt.id === 'main' ? 'm' : 'e')
+          const esStyle = es.style ? { style: es.style } : {}
+          const esFirst = { ...es, start: s.start, end: Math.round(t), text: ea }
+          delete (esFirst as any).raw
           tt.segments.splice(k, 1,
-            { ...es, start: s.start, end: Math.round(t), text: ea },
-            { id: eNewId, start: Math.round(t), end: s.end, text: eb })
+            esFirst,
+            { id: eNewId, start: Math.round(t), end: s.end, text: eb, ...esStyle })
           if (bd.main === s.id) p.bindings.push({ main: newId, ext: eNewId })
           else p.bindings.push({ main: eNewId, ext: newId })
           break
@@ -1530,6 +1659,8 @@ export default function App() {
       const s = t?.segments.find((x) => x.id === id)
       if (!s) return
       if (patch.text !== undefined && patch.text !== s.text) {
+        // 手改了文字 → 原 ASS 行内 override（颜色等）不再可靠，丢掉 raw（预览/回写用新文字）
+        if ((s as any).raw !== undefined) delete (s as any).raw
         if (!p.overrides) p.overrides = []
         const ovs = p.overrides
         const i = ovs.findIndex((o: any) => o.track === t.id && o.start === s.start)
@@ -1661,13 +1792,14 @@ export default function App() {
             {media ? (
               <>
                 <video ref={videoRef} src={mediaUrl || undefined} controls={false} onLoadedMetadata={() => { const ms = pendingSeekRef.current; if (ms != null) applySeek(ms) }} onTimeUpdate={(e) => { const el = e.target as HTMLVideoElement; const ms = Math.round(el.currentTime * 1000); curRef.current = ms; if (!playingRef.current) setCurrentMs(ms); const st = stopAtRef.current; if (st != null && ms >= st - 5) { try { el.pause(); el.currentTime = st / 1000 } catch (err) { /* ignore */ } stopAtRef.current = null; curRef.current = st; setCurrentMs(st); setPlaying(false) } }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} style={{ width: '100%', maxHeight: '100%' }} />
+                <canvas key={'jass-' + (media?.path || '')} ref={jassCanvasRef} className="jassub-canvas" />
                 {needsProxy && (
                   <div className="placeholder" style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,13,0.9)' }}>
                     <div>该格式（{media.path.split('.').pop()}）浏览器内核无法直接播放</div>
                     <button className="primary" onClick={makeProxy} disabled={!!busy}>生成播放代理（FFmpeg 流拷贝，约 20–60 秒）</button>
                   </div>
                 )}
-                {media && (activeMainSeg?.text || activePreviewExt?.text) && (
+                {media && !jassReady && (activeMainSeg?.text || activePreviewExt?.text) && (
                   <AssPreview main={activeMainSeg} ext={activePreviewExt} styleDefs={(project as any)?.styleDefs} outStyle={(project as any)?.outStyle}
                     w={vidBox.w} h={vidBox.h} playResX={(project as any)?.playResX || 1920} playResY={(project as any)?.playResY || 1080} />
                 )}
