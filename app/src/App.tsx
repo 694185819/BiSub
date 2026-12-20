@@ -291,8 +291,15 @@ export default function App() {
   ;(window as any).__previewAss = previewAss
   useEffect(() => {
     const v = videoRef.current
-    const c = jassCanvasRef.current
-    if (!media || !v || !c) return
+    if (!media || !v) return
+    const host = v.parentElement
+    if (!host) return
+    // 每次重建 JASSUB 都用全新的 canvas：canvas 一旦 transferControlToOffscreen() 就不能再次转移。
+    // （恢复自动保存 / 重新打开同一媒体会再次触发本 effect，旧 canvas 会让 new JASSUB 抛 DOMException
+    //  → 就退回 CSS 版预览，看着就是以前那种暗淡样式）
+    const c = document.createElement('canvas')
+    c.className = 'jassub-canvas'
+    host.appendChild(c)
     let inst: any = null
     let dead = false
     let poll: any = null
@@ -354,6 +361,7 @@ export default function App() {
       if (poll) clearInterval(poll)
       try { if (jassRef.current?.__fontTimer) clearInterval(jassRef.current.__fontTimer) } catch { /* ignore */ }
       try { jassRef.current?.destroy?.() } catch { /* ignore */ }
+      try { c.remove() } catch { /* ignore */ }
       jassRef.current = null
       setJassReady(false)
     }
@@ -682,6 +690,9 @@ export default function App() {
   const openProjectPath = useCallback(async (p: string) => {
     if (!p) return
     try {
+      // 换工程时别把上一个媒体的 proxy 留着（否则 mediaUrl 会先用旧 proxy）
+      setProxy(null)
+      setPeaks(null)
       const r = await window.bsub.readFile(p)
       if (!r.ok) throw new Error(r.error)
       const prj = JSON.parse(r.text) as Project
@@ -1828,7 +1839,6 @@ export default function App() {
             {media ? (
               <>
                 <video ref={videoRef} src={mediaUrl || undefined} controls={false} onLoadedMetadata={() => { const ms = pendingSeekRef.current; if (ms != null) applySeek(ms) }} onTimeUpdate={(e) => { const el = e.target as HTMLVideoElement; const ms = Math.round(el.currentTime * 1000); curRef.current = ms; if (!playingRef.current) setCurrentMs(ms); const st = stopAtRef.current; if (st != null && ms >= st - 5) { try { el.pause(); el.currentTime = st / 1000 } catch (err) { /* ignore */ } stopAtRef.current = null; curRef.current = st; setCurrentMs(st); setPlaying(false) } }} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} style={{ width: '100%', maxHeight: '100%' }} />
-                <canvas key={'jass-' + (media?.path || '')} ref={jassCanvasRef} className="jassub-canvas" />
                 {needsProxy && (
                   <div className="placeholder" style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'center', justifyContent: 'center', background: 'rgba(8,10,13,0.9)' }}>
                     <div>该格式（{media.path.split('.').pop()}）浏览器内核无法直接播放</div>

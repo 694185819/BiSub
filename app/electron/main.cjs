@@ -230,6 +230,20 @@ function createWindow() {
         app.quit()
       }, 6500)
     }
+    if (argValue('--selftest-restore') === '1') {
+      const wcr = win.webContents
+      setTimeout(async () => {
+        try {
+          const clicked = await wcr.executeJavaScript("(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('恢复自动保存')); if(b) { b.click(); return true } return false })()")
+          console.log('[selftest-restore] clicked ' + clicked)
+          for (let i = 0; i < 6; i++) {
+            await new Promise((r) => setTimeout(r, 2000))
+            const s = await wcr.executeJavaScript("(() => { const v=document.querySelector('video'); const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('生成播放代理')); return JSON.stringify({t:v?v.currentTime:null, rs:v?v.readyState:null, src:v?(v.currentSrc||'').slice(-90):null, vw:v?v.videoWidth:null, err: v&&v.error?v.error.message:null, ph: !!b, body:(document.body.innerText.match(/生成播放代理|已恢复自动保存的工程|探测媒体/)||[]).join(',')}) })()")
+            console.log('[selftest-restore] +' + (i * 2) + 's ' + s)
+          }
+        } catch (e) { console.log('[selftest-restore] ERR ' + e) }
+      }, 5000)
+    }
     if (argValue('--selftest-state') === '1') {
       const wcs = win.webContents
       setTimeout(async () => {
