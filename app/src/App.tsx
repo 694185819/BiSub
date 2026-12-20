@@ -97,6 +97,13 @@ export default function App() {
   const [peaks, setPeaks] = useState<{ hz: number; duration: number; peaks: number[] } | null>(null)
   const [busy, setBusy] = useState('')
   const [err, setErr] = useState('')
+  // 完成/失败等「非进行中」的提示：4 秒后自动消失
+  // （否则 busy 一直留着 → 按钮的 disabled={!!busy} 就一直灰着，没法做第二次）
+  useEffect(() => {
+    if (!busy || busy.endsWith('…')) return
+    const tm = setTimeout(() => setBusy((b) => (b === busy ? '' : b)), 4000)
+    return () => clearTimeout(tm)
+  }, [busy])
   const [model, setModel] = useState('large-v3')
   const [lang, setLang] = useState('ja')
   const [recipe, setRecipe] = useState('raw')

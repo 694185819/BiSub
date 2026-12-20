@@ -282,6 +282,9 @@ function createWindow() {
           const r3 = await wcm.executeJavaScript("(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent==='重排所选'); if(!b) return 'nobtn'; b.click(); return 'clicked' })()")
           await slm(1200)
           console.log('[selftest-multisel] resplit ' + r3 + ' ' + JSON.stringify(await wcm.executeJavaScript("document.body.innerText.match(/已重排所选分句[^\\n]*/)?.[0] || null")))
+          console.log('[selftest-multisel] immediate ' + JSON.stringify(await wcm.executeJavaScript("(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent==='重排所选'); return {disabled:!!(b&&b.disabled)} })()")))
+          await slm(4500)
+          console.log('[selftest-multisel] afterClear ' + JSON.stringify(await wcm.executeJavaScript("(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent==='重排所选'); return {disabled:!!(b&&b.disabled), stillMsg:document.body.innerText.includes('已重排所选分句')} })()")))
         } catch (e) { console.log('[selftest-multisel] ERR ' + e) }
         app.quit()
       }, 6500)
