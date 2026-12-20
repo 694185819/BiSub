@@ -416,6 +416,17 @@ export default function App() {
 
   useEffect(() => { projectRef.current = project }, [project])
   useEffect(() => { mediaRef.current = media }, [media])
+  // 诊断用：F9 = 隐藏/显示 JASSUB 字幕画布（排查"黑块"到底是哪一层）
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (e.key !== 'F9') return
+      const c = document.querySelector('canvas.jassub-canvas') as HTMLElement | null
+      if (c) c.style.display = c.style.display === 'none' ? '' : 'none'
+      console.log('diag F9 jassub-canvas ' + (c ? (c.style.display === 'none' ? 'hidden' : 'shown') : 'none'))
+    }
+    window.addEventListener('keydown', h)
+    return () => window.removeEventListener('keydown', h)
+  }, [])
   useEffect(() => { activeTrackRef.current = activeTrack }, [activeTrack])
   useEffect(() => { viewRef.current = view }, [view])
   useEffect(() => { selectedRef.current = selected }, [selected])
