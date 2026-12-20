@@ -12,6 +12,7 @@
     "app": "vite build && electron ."
   },
   "dependencies": {
+    "fontkit": "^3.1.1",
     "jassub": "^2.5.38",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
@@ -31,5 +32,5 @@
       "esbuild"
     ]
   },
-  "bisubBuild": 1
+  "bisubBuild": 2
 }

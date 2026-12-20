@@ -3,7 +3,7 @@ const path = require('node:path')
 const fs = require('node:fs')
 const { Readable } = require('node:stream')
 const { pathToFileURL } = require('node:url')
-const { spawn, spawnSync } = require('node:child_process')
+const { spawn, spawnSync, execFileSync } = require('node:child_process')
 const crypto = require('node:crypto')
 
 const APP_DIR = path.join(__dirname, '..')
@@ -228,6 +228,27 @@ function createWindow() {
         } catch (e) { console.log('[selftest-patch] ERR ' + e) }
         app.quit()
       }, 6500)
+    }
+    if (argValue('--selftest-jassshot') === '1') {
+      const wch = win.webContents
+      setTimeout(async () => {
+        try {
+          const dataUrl = await wch.executeJavaScript("(async()=>{ const j=window.__jass; await j.ready; const cap=await j.renderer._drawCapture(723); if(!cap||!cap.data) return ''; const c=document.createElement('canvas'); c.width=cap.width; c.height=cap.height; const ctx=c.getContext('2d'); ctx.putImageData(new ImageData(new Uint8ClampedArray(cap.data), cap.width, cap.height),0,0); return c.toDataURL('image/png') })()")
+          if (dataUrl) fs.writeFileSync('I:\\BiSub\\docs\\jasscap-723.png', Buffer.from(dataUrl.split(',')[1], 'base64'))
+          console.log('[selftest-jassshot] ' + (dataUrl ? 'ok ' + dataUrl.length : 'empty'))
+        } catch (e) { console.log('[selftest-jassshot] ERR ' + e) }
+        app.quit()
+      }, 10000)
+    }
+    if (argValue('--selftest-jass5') === '1') {
+      const wcj = win.webContents
+      setTimeout(async () => {
+        try {
+          const r = await wcj.executeJavaScript("(async()=>{ const v=document.querySelector('video'); let cs=null; try{ const f=new VideoFrame(v); cs=f.colorSpace?{matrix:f.colorSpace.matrix,fullRange:f.colorSpace.fullRange,primaries:f.colorSpace.primaries,transfer:f.colorSpace.transfer}:null; f.close(); }catch(e){cs=String(e)} return JSON.stringify({cs}) })()")
+          console.log('[selftest-jass5] ' + r)
+        } catch(e) { console.log('[selftest-jass5] ERR '+e) }
+        app.quit()
+      }, 8000)
     }
     if (argValue('--selftest-jass4') === '1') {
       const wcj = win.webContents
@@ -784,6 +805,69 @@ app.whenReady().then(() => {
     })
     return r.canceled ? null : r.filePath
   })
+
+  // 字体兜底：window.queryLocalFonts 只在页面可见时可用（最小化/被遮挡/锁屏会 SecurityError）
+  // → 主进程读字体注册表 + 字体文件（fontkit 取 familyName 供 libass 匹配）
+  {
+    let _regFonts = null
+    const normF = (s) => String(s || '').toLowerCase().replace(/\s+/g, '').replace(/[()（）_\-@&]/g, '')
+    const getRegFonts = () => {
+      if (_regFonts) return _regFonts
+      const arr = []
+      for (const key of ['HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts', 'HKCU\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Fonts']) {
+        try {
+          const buf = execFileSync('reg', ['query', key], { windowsHide: true, maxBuffer: 64 * 1024 * 1024 })
+          let txt = ''
+          try { txt = new TextDecoder('gbk').decode(buf) } catch (e) { txt = buf.toString('utf8') }
+          for (const line of txt.split(/\r?\n/)) {
+            const t = line.trim()
+            const m = t.match(/^(.*?)\s+REG_[A-Z_]+\s+(.+)$/)
+            if (m) arr.push({ name: m[1].replace(/\s*\((TrueType|OpenType|Type 1|TrueType Collection)\)\s*$/i, '').trim(), file: m[2].trim() })
+          }
+        } catch (e) { /* ignore */ }
+      }
+      _regFonts = arr
+      return arr
+    }
+    ipcMain.handle('font:load', async (_e, names) => {
+      const entries = getRegFonts()
+      const out = []
+      let fk = null
+      try { fk = await import('fontkit') } catch (e) { fk = null }
+      for (const name of (names || [])) {
+        const n = normF(name)
+        const core = n.replace(/(gbk|gb18030|gb2312|big5|win|w5|p)$/g, '')
+        let cand = entries.filter((e) => normF(e.name) === n)
+        if (!cand.length) cand = entries.filter((e) => normF(e.name).includes(core))
+        if (!cand.length && core.length >= 3) cand = entries.filter((e) => normF(e.name).includes(core.slice(0, Math.max(2, core.length - 2))))
+        const seenFiles = new Set()
+        let count = 0
+        for (const e of cand) {
+          let fp = e.file
+          if (!path.isAbsolute(fp)) fp = path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts', fp)
+          if (seenFiles.has(fp)) continue
+          seenFiles.add(fp)
+          try {
+            if (!fs.existsSync(fp)) continue
+            const data = fs.readFileSync(fp)
+            let fam = ''
+            try {
+              if (fk) {
+                const col = fk.openSync(fp)
+                const fonts = col.fonts || [col]
+                const hit = fonts.find((ff) => normF(ff.fullName || '').includes(core) || normF(ff.familyName || '').includes(core)) || fonts[0]
+                fam = hit.familyName || ''
+              }
+            } catch (err) { /* ignore */ }
+            out.push({ want: name, family: fam, file: fp, data })
+            count++
+            if (count >= 8) break
+          } catch (err) { /* ignore */ }
+        }
+      }
+      return out
+    })
+  }
 
   ipcMain.handle('file:write', async (_e, filePath, text) => {
     try {

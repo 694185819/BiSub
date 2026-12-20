@@ -53,29 +53,51 @@ async function loadLocalFontsFor(names: string[]): Promise<{ fonts: Uint8Array[]
   const fonts: Uint8Array[] = []
   const unmatched: string[] = []
   const alias: Record<string, string> = {}
-  if (!q || !names.length) return { fonts, unmatched: names, alias }
-  const fl: any[] = await q()
   const norm = (s: any) => String(s ?? '').toLowerCase().replace(/[\s_\-()（）@]/g, '')
   const core = (s: string) => norm(s).replace(/(gbk|gb18030|gb2312|big5|win|w5|p)$/g, '')
-  const seen = new Set<string>()
-  for (const name of names) {
-    const n = norm(name), c = core(name)
-    let cands = fl.filter((f) => norm(f.fullName) === n || norm(f.family) === n)
-    if (!cands.length) cands = fl.filter((f) => norm(f.fullName).includes(c) || norm(f.family).includes(c))
-    if (!cands.length && c.length >= 3) {
-      const base = String(name).replace(/^@/, '').split(/[-_ ]/)[0]
-      const bn = norm(base)
-      if (bn.length >= 3) cands = fl.filter((f) => norm(f.family).startsWith(bn) || norm(f.fullName).startsWith(bn))
-    }
-    if (!cands.length) { unmatched.push(name); continue }
-    if (cands[0] && cands[0].family) alias[name] = String(cands[0].family)
-    for (const f of cands.slice(0, 16)) {
-      const id = (f.fullName || '') + '|' + (f.style || '')
-      if (seen.has(id)) continue
-      seen.add(id)
-      try { fonts.push(new Uint8Array(await (await f.blob()).arrayBuffer())) } catch { /* ignore */ }
-    }
+  if (!names.length) return { fonts, unmatched, alias }
+  if (q) {
+    try {
+      const fl: any[] = await q()
+      const seen = new Set<string>()
+      for (const name of names) {
+        const n = norm(name), c = core(name)
+        let cands = fl.filter((f) => norm(f.fullName) === n || norm(f.family) === n)
+        if (!cands.length) cands = fl.filter((f) => norm(f.fullName).includes(c) || norm(f.family).includes(c))
+        if (!cands.length && c.length >= 3) {
+          const base = String(name).replace(/^@/, '').split(/[-_ ]/)[0]
+          const bn = norm(base)
+          if (bn.length >= 3) cands = fl.filter((f) => norm(f.family).startsWith(bn) || norm(f.fullName).startsWith(bn))
+        }
+        if (!cands.length) { unmatched.push(name); continue }
+        if (cands[0] && cands[0].family) alias[name] = String(cands[0].family)
+        for (const f of cands.slice(0, 16)) {
+          const id = (f.fullName || '') + '|' + (f.style || '')
+          if (seen.has(id)) continue
+          seen.add(id)
+          try { fonts.push(new Uint8Array(await (await f.blob()).arrayBuffer())) } catch { /* ignore */ }
+        }
+      }
+      return { fonts, unmatched, alias }
+    } catch (e) { console.warn('queryLocalFonts failed, fallback to main-process font loader', e) }
   }
+  // queryLocalFonts 需要页面可见（窗口被遮挡/最小化/锁屏时会 SecurityError）→ 主进程兜底：字体注册表 + 字体文件
+  try {
+    const rows: any[] = await window.bsub.loadFonts(names)
+    const byWant: Record<string, any[]> = {}
+    for (const r of rows || []) (byWant[r.want] || (byWant[r.want] = [])).push(r)
+    const seenFile = new Set<string>()
+    for (const name of names) {
+      const hits = byWant[name] || []
+      if (!hits.length) { unmatched.push(name); continue }
+      if (hits[0].family) alias[name] = hits[0].family
+      for (const hit of hits) {
+        if (seenFile.has(hit.file)) continue
+        seenFile.add(hit.file)
+        try { fonts.push(new Uint8Array(hit.data)) } catch { /* ignore */ }
+      }
+    }
+  } catch (e) { console.warn('main-process font loader failed', e) }
   return { fonts, unmatched, alias }
 }
 
@@ -298,7 +320,9 @@ export default function App() {
           if (dead) return
           if (v.paused) { try { inst.manualRender({ mediaTime: v.currentTime, width: v.videoWidth, height: v.videoHeight }, true).catch(() => { /* ignore */ }) } catch { /* ignore */ } }
         }, 800)
-        try {
+        let fontsLoaded = false
+        const doFonts = async () => {
+          if (dead || fontsLoaded) return
           const prj: any = projectRef.current || {}
           const defs = prj.styleDefs || {}
           const fnames = Array.from(new Set<string>([
@@ -306,17 +330,27 @@ export default function App() {
             (prj.outStyle && prj.outStyle.fontname) || DEFAULT_OUTSTYLE.fontname,
           ])) as string[]
           const fr = await loadLocalFontsFor(fnames)
-          if (dead) return
+          if (dead || fontsLoaded) return
           if (fr.fonts.length) await inst.renderer._loadInitialFonts(fr.fonts)
+          fontsLoaded = true
+          try { if (inst.__fontTimer) { clearInterval(inst.__fontTimer); inst.__fontTimer = null } } catch { /* ignore */ }
           setFontAlias((prev) => ({ ...prev, ...fr.alias }))
           console.log('jassub fonts add=' + fr.fonts.length + ' unmatched=' + fr.unmatched.join(','))
+          console.log('jassub alias ' + JSON.stringify(fr.alias))
           kick(100)
-        } catch (e: any) { console.error('jassub fonts', e && (e.name + ': ' + e.message) || e) }
+        }
+        try { await doFonts() } catch (e: any) { console.error('jassub fonts', e && (e.name + ': ' + e.message) || e) }
+        // queryLocalFonts 在页面不可见时会抛 SecurityError → 等窗口可见再重试
+        if (!fontsLoaded) inst.__fontTimer = setInterval(() => {
+          if (document.visibilityState !== 'visible') return
+          doFonts().catch((e: any) => console.error('jassub fonts retry', e && (e.name + ': ' + e.message) || e))
+        }, 1500)
       }).catch((e: any) => { if (!dead) { setJassFail(String(e)); console.error('jassub ready', e) } })
     } catch (e: any) { setJassFail(String(e)); console.error('jassub init', e) }
     return () => {
       dead = true
       if (poll) clearInterval(poll)
+      try { if (jassRef.current?.__fontTimer) clearInterval(jassRef.current.__fontTimer) } catch { /* ignore */ }
       try { jassRef.current?.destroy?.() } catch { /* ignore */ }
       jassRef.current = null
       setJassReady(false)

@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('bsub', {
   saveFile: (opts) => ipcRenderer.invoke('dialog:saveFile', opts),
   writeFile: (p, text) => ipcRenderer.invoke('file:write', p, text),
   readFile: (p) => ipcRenderer.invoke('file:read', p),
+  loadFonts: (names) => ipcRenderer.invoke('font:load', names),
   runCore: (args) => ipcRenderer.invoke('core:run', args),
   showItem: (p) => ipcRenderer.invoke('shell:showItem', p),
   paths: () => ipcRenderer.invoke('app:paths'),
