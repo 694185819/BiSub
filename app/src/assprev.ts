@@ -64,7 +64,9 @@ export function buildPreviewAss(project: any, outStyleIn: any, fontAlias?: Recor
       const stn = isMain ? (s.style && defs[s.style] ? s.style : mainDefault) : subName
       // raw = 原始 ASS 文本（带 override 标签，未编辑过才有）；改过文字的就用纯文本
       const txt = String(s.raw ?? s.text ?? '').replace(/\r/g, '').replace(/\n/g, '\\N')
-      ev.push(`Dialogue: ${isMain ? 0 : 1},${assTime(s.start)},${assTime(s.end)},${stn},,0,0,0,,${txt}`)
+      // 主副轨放同一 Layer：libass 的 Collisions 只在同一 layer 内做避让
+      // （跨 layer 会叠在一起；Aegisub 里两条同时刻字幕能一上一下就是靠这个）
+      ev.push(`Dialogue: 0,${assTime(s.start)},${assTime(s.end)},${stn},,0,0,0,,${txt}`)
     }
   }
 
