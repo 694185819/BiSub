@@ -230,6 +230,50 @@ function createWindow() {
         app.quit()
       }, 6500)
     }
+    if (argValue('--selftest-restore-early') === '1') {
+      const wcre = win.webContents
+      setTimeout(async () => {
+        try {
+          const r = await wcre.executeJavaScript("(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('恢复自动保存')); if(b){b.click(); return true} return false })()")
+          console.log('[restore-early] clicked ' + r)
+        } catch (e) { console.log('[restore-early] ERR ' + e) }
+      }, 700)
+      setTimeout(async () => {
+        try {
+          const sc = await wcre.capturePage(); if (sc) fs.writeFileSync('I:\\BiSub\\docs\\restore-early-cap.png', sc.toPNG())
+          const st = await wcre.executeJavaScript("(() => { const v=document.querySelector('video'); const cs=[...document.querySelectorAll('canvas')].map(c=>({cls:c.className, sw:c.style.width, sh:c.style.height, sl:c.style.left, st:c.style.top})); return JSON.stringify({vw:v?v.clientWidth:0, vh:v?v.clientHeight:0, rs:v?v.readyState:0, t:v?v.currentTime:0, n:cs.length, cs}) })()")
+          console.log('[restore-early] ' + st)
+        } catch (e) { console.log('[restore-early] ERR ' + e) }
+      }, 9000)
+    }
+    if (argValue('--selftest-restore-max') === '1') {
+      const wcrm = win.webContents
+      setTimeout(async () => {
+        await wcrm.executeJavaScript("(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('恢复自动保存')); if(b) b.click(); return !!b })()")
+        console.log('[restore-max] clicked restore')
+      }, 4000)
+      setTimeout(() => { try { win.maximize() } catch (e) { /* ignore */ } console.log('[restore-max] maximized') }, 10000)
+      setTimeout(async () => {
+        try {
+          const sc = await wcrm.capturePage()
+          if (sc) fs.writeFileSync('I:\\BiSub\\docs\\restore-max-cap.png', sc.toPNG())
+          const st = await wcrm.executeJavaScript("(() => { const v=document.querySelector('video'); const cs=[...document.querySelectorAll('canvas')].map(c=>({cls:c.className, w:c.width, h:c.height, sw:c.style.width, sh:c.style.height, sl:c.style.left, st:c.style.top})); return JSON.stringify({vw:v?v.clientWidth:0, vh:v?v.clientHeight:0, rs:v?v.readyState:0, t:v?v.currentTime:0, cs}) })()")
+          console.log('[restore-max] ' + st)
+        } catch (e) { console.log('[restore-max] ERR ' + e) }
+      }, 15000)
+    }
+    if (argValue('--selftest-maxlater') === '1') {
+      const wcmx = win.webContents
+      setTimeout(() => { try { win.maximize() } catch (e) { /* ignore */ } console.log('[maxlater] maximized') }, 6000)
+      setTimeout(async () => {
+        try {
+          const sc = await wcmx.capturePage()
+          if (sc) fs.writeFileSync('I:\\BiSub\\docs\\maxlater-cap.png', sc.toPNG())
+          const st = await wcmx.executeJavaScript("(() => { const v=document.querySelector('video'); const cs=[...document.querySelectorAll('canvas')].map(c=>({cls:c.className, w:c.width, h:c.height, sw:c.style.width, sh:c.style.height, sl:c.style.left, st:c.style.top})); return JSON.stringify({vw:v?v.clientWidth:0, vh:v?v.clientHeight:0, cs}) })()")
+          console.log('[maxlater] ' + st)
+        } catch (e) { console.log('[maxlater] ERR ' + e) }
+      }, 16000)
+    }
     if (argValue('--selftest-restore') === '1') {
       const wcr = win.webContents
       setTimeout(async () => {
@@ -240,6 +284,7 @@ function createWindow() {
             await new Promise((r) => setTimeout(r, 2000))
             const s = await wcr.executeJavaScript("(() => { const v=document.querySelector('video'); const b=[...document.querySelectorAll('button')].find(x=>x.textContent.includes('生成播放代理')); return JSON.stringify({t:v?v.currentTime:null, rs:v?v.readyState:null, src:v?(v.currentSrc||'').slice(-90):null, vw:v?v.videoWidth:null, err: v&&v.error?v.error.message:null, ph: !!b, body:(document.body.innerText.match(/生成播放代理|已恢复自动保存的工程|探测媒体/)||[]).join(',')}) })()")
             console.log('[selftest-restore] +' + (i * 2) + 's ' + s)
+            if (i === 1) { const sc = await wcr.capturePage(); if (sc) fs.writeFileSync('I:\\\\BiSub\\\\docs\\\\restore-cap.png', sc.toPNG()) }
           }
         } catch (e) { console.log('[selftest-restore] ERR ' + e) }
       }, 5000)

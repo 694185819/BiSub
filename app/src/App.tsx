@@ -391,6 +391,7 @@ export default function App() {
   const modeRef = useRef({ peaks: null as any, project: null as any, activeTrack: 'main', view: null as any, selected: [] as string[], spec: null as any, specMode: false })
   const specCacheRef = useRef<{ ref: any; canvas: HTMLCanvasElement } | null>(null)
   const projectRef = useRef<Project | null>(null)
+  const mediaRef = useRef<any>(null)
   const dragRef = useRef<{ segId: string; edge: 'start' | 'end' } | null>(null)
   const activeTrackRef = useRef('main')
   const seekRef = useRef<(ms: number) => void>(() => {})
@@ -401,6 +402,7 @@ export default function App() {
   const selectedRef = useRef<string[]>([])
 
   useEffect(() => { projectRef.current = project }, [project])
+  useEffect(() => { mediaRef.current = media }, [media])
   useEffect(() => { activeTrackRef.current = activeTrack }, [activeTrack])
   useEffect(() => { viewRef.current = view }, [view])
   useEffect(() => { selectedRef.current = selected }, [selected])
@@ -690,12 +692,16 @@ export default function App() {
   const openProjectPath = useCallback(async (p: string) => {
     if (!p) return
     try {
-      // 换工程时别把上一个媒体的 proxy 留着（否则 mediaUrl 会先用旧 proxy）
-      setProxy(null)
-      setPeaks(null)
       const r = await window.bsub.readFile(p)
       if (!r.ok) throw new Error(r.error)
       const prj = JSON.parse(r.text) as Project
+      // 同一个媒体（如「恢复自动保存」）：不动 media / proxy，避免重建 JASSUB 和 video src 抖动
+      const sameMedia = !!mediaRef.current && !!prj.media?.path && mediaRef.current.path === prj.media.path
+      if (!sameMedia) {
+        // 换工程时别把上一个媒体的 proxy 留着（否则 mediaUrl 会先用旧 proxy）
+        setProxy(null)
+        setPeaks(null)
+      }
       setProject(prj)
       setActiveTrack('main')
       setSelected([])
@@ -707,9 +713,11 @@ export default function App() {
       if (prj.media?.path) {
         setBusy('探测媒体…')
         const pr = await core('probe', prj.media.path)
-        setMedia({ path: prj.media.path, duration: pr.duration, audioTracks: pr.audio.length, audioTrack: prj.media.audioTrack || 0 })
-        autoProxy(prj.media.path, prj.media.audioTrack || 0)
-        core('peaks', prj.media.path, '--track', String(prj.media.audioTrack || 0), '--hz', '100').then((pk) => setPeaks(pk)).catch(() => {})
+        if (!sameMedia) {
+          setMedia({ path: prj.media.path, duration: pr.duration, audioTracks: pr.audio.length, audioTrack: prj.media.audioTrack || 0 })
+          autoProxy(prj.media.path, prj.media.audioTrack || 0)
+          core('peaks', prj.media.path, '--track', String(prj.media.audioTrack || 0), '--hz', '100').then((pk) => setPeaks(pk)).catch(() => {})
+        }
         setBusy('')
       }
     } catch (e: any) { setErr(String(e)) }
