@@ -440,8 +440,8 @@ export default function App() {
   }, [models])
 
   useEffect(() => {
-    try { document.title = 'BiSub 双语字幕工作台 v' + (appVer || '') + (projectPath ? ' — ' + projectPath.split(/[\\/]/).pop() : '') } catch (e) { /* ignore */ }
-  }, [appVer, projectPath])
+    try { document.title = 'BiSub 双语字幕工作台 v' + (appVer || '') + (appBuild ? ' build ' + appBuild : '') + (projectPath ? ' — ' + projectPath.split(/[\\/]/).pop() : '') } catch (e) { /* ignore */ }
+  }, [appVer, appBuild, projectPath])
 
   // autosave (debounced): recoverable after a crash; see restoreAutosave()
   const autoTimer = useRef<any>(null)
