@@ -91,3 +91,29 @@ export function buildPreviewAss(project: any, outStyleIn: any, fontAlias?: Recor
   ]
   return head.join('\n')
 }
+
+// assemble（导出完整 ASS）里的样式 Fontname 是原始字体名（如 方正准圆_GBK），
+// 但 JASSUB 这边按 queryLocalFonts / 主进程拿到的是字体内部 family 名（如 FZZhunYuan_GB18030）。
+// 预览前把 [V4+ Styles] 的 Fontname 按 fontAlias 换掉，字形才找得到（否则中文全是豆腐块）。
+export function applyFontAliasToAss(text: string, alias?: Record<string, string>): string {
+  if (!text || !alias) return text
+  const lines = text.split(/\r?\n/)
+  let inStyles = false
+  let cols: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i]
+    if (/^\s*\[/.test(ln)) { inStyles = /^\s*\[V4\+? Styles\]\s*$/i.test(ln); cols = []; continue }
+    if (!inStyles) continue
+    if (/^\s*Format:/i.test(ln)) { cols = ln.slice(ln.indexOf(':') + 1).split(',').map((s) => s.trim()); continue }
+    if (/^\s*Style:/i.test(ln) && cols.length) {
+      const p = ln.split(',')
+      const idx = cols.indexOf('Fontname')
+      if (idx >= 0 && idx < p.length) {
+        const v = p[idx].trim()
+        if (alias[v]) p[idx] = alias[v]
+      }
+      lines[i] = p.join(',')
+    }
+  }
+  return lines.join('\n')
+}

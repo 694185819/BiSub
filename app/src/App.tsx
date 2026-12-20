@@ -6,7 +6,7 @@ import jassubWasmUrl from 'jassub/dist/wasm/jassub-worker.wasm?url'
 import jassubWasmWorkerUrl from 'jassub/dist/wasm/jassub-worker.js?url'
 import jassubModernWasmUrl from 'jassub/dist/wasm/jassub-worker-modern.wasm?url'
 import jassubModernWasmWorkerUrl from 'jassub/dist/wasm/jassub-worker-modern.js?url'
-import { buildPreviewAss } from './assprev'
+import { buildPreviewAss, applyFontAliasToAss } from './assprev'
 
 declare global {
   interface Window {
@@ -282,10 +282,38 @@ export default function App() {
     return () => { v.removeEventListener('loadedmetadata', upd); window.removeEventListener('resize', upd); if (ro) ro.disconnect() }
   }, [media])
   // 由工程生成 ASS（含行内 override 标签），交给 libass (JASSUB) 渲染 → 和 Aegisub 预览一致
-  const previewAss = useMemo(
+  const previewAssBuilt = useMemo(
     () => (project ? buildPreviewAss(project, (project as any).outStyle || DEFAULT_OUTSTYLE, fontAlias) : ''),
     [project, fontAlias],
   )
+  // 主轨有 ASS 模板时：预览直接用「导出的完整 ASS」的原文（core assemble 的结果，和「保存字幕/另存为」同一个函数）
+  // → 显示 = Aegisub 打开那个文件的显示（样式/层级/标签/排序全来自同一份文本），不再自己拼一份预览 ASS。
+  const [previewAssExport, setPreviewAssExport] = useState<string | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    const pr: any = project
+    const src: string = pr?.tracks?.find((t: any) => t.role === 'main')?.source || ''
+    if (!pr || !/\.ass$/i.test(src)) { setPreviewAssExport(null); return }
+    const timer = setTimeout(async () => {
+      try {
+        const temp = pathsRef.current?.temp || 'C:/Windows/Temp'
+        const tmpP = temp + '/bisub-prevproj.json'
+        const stf = temp + '/bisub-prevstyle.json'
+        const outAss = temp + '/bisub-prev.ass'
+        await window.bsub.writeFile(tmpP, JSON.stringify(pr))
+        await window.bsub.writeFile(stf, JSON.stringify(pr.outStyle || DEFAULT_OUTSTYLE))
+        const args = ['assemble', tmpP, '--template', src, '--out', outAss, '--style-file', stf]
+        const sec = pr.tracks.find((t: any) => t.role === 'secondary')
+        if (sec) args.push('--secondary', sec.id)
+        const r = await window.bsub.runCore(args)
+        if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-300))
+        const rr = await window.bsub.readFile(outAss)
+        if (!cancelled && rr.ok) setPreviewAssExport(applyFontAliasToAss(rr.text, fontAlias))
+      } catch (e: any) { console.log('preview assemble: ' + ((e && e.message) || e)) }
+    }, 300)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [project, fontAlias])
+  const previewAss = previewAssExport ?? previewAssBuilt
   const previewAssRef = useRef(previewAss)
   previewAssRef.current = previewAss
   ;(window as any).__previewAss = previewAss
