@@ -117,3 +117,27 @@ export function applyFontAliasToAss(text: string, alias?: Record<string, string>
   }
   return lines.join('\n')
 }
+// libass 的 Collisions 是「先处理的占原位（下方），后来的被往上挤」。
+// 导出的 ASS 里主轨在文件前面 → 主轨占最下、副轨被挤到上面（副上主下）。
+// 用户要的是主上副下 → 预览时把副轨的 Dialogue 行挪到最前，让副轨占最下、主轨被挤到上面。
+export function reorderSecondaryDialogueFirst(text: string, subName: string): string {
+  if (!text || !subName) return text
+  const lines = text.split(/\r?\n/)
+  let inEvents = false
+  const idxs: number[] = []
+  const sec: string[] = []
+  const rest: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i]
+    if (/^\s*\[/.test(ln)) { inEvents = /^\s*\[Events\]\s*$/i.test(ln); continue }
+    if (inEvents && /^Dialogue:/i.test(ln)) {
+      idxs.push(i)
+      const st = (ln.split(',')[3] || '').trim()
+      if (st === subName) sec.push(ln); else rest.push(ln)
+    }
+  }
+  if (!sec.length) return text
+  const merged = [...sec, ...rest]
+  for (let k = 0; k < idxs.length; k++) lines[idxs[k]] = merged[k]
+  return lines.join('\n')
+}

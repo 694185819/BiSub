@@ -6,7 +6,7 @@ import jassubWasmUrl from 'jassub/dist/wasm/jassub-worker.wasm?url'
 import jassubWasmWorkerUrl from 'jassub/dist/wasm/jassub-worker.js?url'
 import jassubModernWasmUrl from 'jassub/dist/wasm/jassub-worker-modern.wasm?url'
 import jassubModernWasmWorkerUrl from 'jassub/dist/wasm/jassub-worker-modern.js?url'
-import { buildPreviewAss, applyFontAliasToAss } from './assprev'
+import { buildPreviewAss, applyFontAliasToAss, reorderSecondaryDialogueFirst } from './assprev'
 
 declare global {
   interface Window {
@@ -313,7 +313,11 @@ export default function App() {
     }, 300)
     return () => { cancelled = true; clearTimeout(timer) }
   }, [project, fontAlias])
-  const previewAss = previewAssExport ?? previewAssBuilt
+  // 主上副下：预览时把副轨 Dialogue 挪前（libass 先处理的占下方）→ 副轨在下、主轨被挤到上面
+  const previewAss = useMemo(
+    () => reorderSecondaryDialogueFirst(previewAssExport ?? previewAssBuilt, ((project as any)?.outStyle || DEFAULT_OUTSTYLE).name || '副轨'),
+    [previewAssExport, previewAssBuilt, project],
+  )
   const previewAssRef = useRef(previewAss)
   previewAssRef.current = previewAss
   ;(window as any).__previewAss = previewAss
