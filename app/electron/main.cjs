@@ -182,6 +182,7 @@ function createWindow() {
       webSecurity: true,
     },
   })
+  if (argValue('--max') === '1') { try { win.maximize() } catch {} }
   const devUrl = process.env.VITE_DEV_SERVER_URL
   if (devUrl) {
     win.loadURL(devUrl)
@@ -244,7 +245,7 @@ function createWindow() {
       const wcj = win.webContents
       setTimeout(async () => {
         try {
-          const r = await wcj.executeJavaScript("(async()=>{ const v=document.querySelector('video'); let cs=null; try{ const f=new VideoFrame(v); cs=f.colorSpace?{matrix:f.colorSpace.matrix,fullRange:f.colorSpace.fullRange,primaries:f.colorSpace.primaries,transfer:f.colorSpace.transfer}:null; f.close(); }catch(e){cs=String(e)} return JSON.stringify({cs}) })()")
+          const r = await wcj.executeJavaScript("(async()=>{ const v=document.querySelector('video'); let cs=null; try{ const f=new VideoFrame(v); cs=f.colorSpace?{matrix:f.colorSpace.matrix,fullRange:f.colorSpace.fullRange,primaries:f.colorSpace.primaries,transfer:f.colorSpace.transfer}:null; f.close(); }catch(e){cs=String(e)} let rs=null; try{ rs=window.__jass._computeRenderSize(592,333) }catch(e){rs=String(e)} return JSON.stringify({cs,rs,pf:window.__jass.prescaleFactor}) })()")
           console.log('[selftest-jass5] ' + r)
         } catch(e) { console.log('[selftest-jass5] ERR '+e) }
         app.quit()
