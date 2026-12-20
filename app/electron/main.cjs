@@ -228,12 +228,33 @@ function createWindow() {
         app.quit()
       }, 6500)
     }
+    if (argValue('--selftest-edittxt') === '1') {
+      const wcf = win.webContents
+      const slf = (ms) => new Promise((r) => setTimeout(r, ms))
+      setTimeout(async () => {
+        try {
+          await wcf.executeJavaScript("(() => { const rows=[...document.querySelectorAll('table.cues tbody tr')]; const inp=rows[2].querySelector('input.ttext'); inp.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true})); return 1 })()")
+          await slf(200)
+          const a = await wcf.executeJavaScript("(() => { const i=document.activeElement; return {tag:i.tagName, cls:i.className, sel:window.__bsub.state().selected.length} })()")
+          console.log('[selftest-edittxt] afterDblclick ' + JSON.stringify(a))
+          await wcf.executeJavaScript("(() => { const rows=[...document.querySelectorAll('table.cues tbody tr')]; const inp=rows[2].querySelector('input.ttext'); inp.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0})); const r=rows[6].getBoundingClientRect(); window.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,clientX:Math.round(r.left+20),clientY:Math.round(r.top+r.height/2)})); window.dispatchEvent(new MouseEvent('mouseup',{bubbles:true})); return 1 })()")
+          await slf(300)
+          const b = await wcf.executeJavaScript("(() => { const i=document.activeElement; return {tag:i.tagName, cls:i.className, sel:window.__bsub.state().selected.length} })()")
+          console.log('[selftest-edittxt] afterTextDrag ' + JSON.stringify(b))
+          await wcf.executeJavaScript("(() => { const rows=[...document.querySelectorAll('table.cues tbody tr')]; rows[5].querySelector('td').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0})); window.dispatchEvent(new MouseEvent('mouseup',{bubbles:true})); return 1 })()")
+          await slf(200)
+          const c = await wcf.executeJavaScript("(() => { const i=document.activeElement; return {tag:i.tagName, sel:window.__bsub.state().selected.length} })()")
+          console.log('[selftest-edittxt] afterClickOtherRow ' + JSON.stringify(c))
+        } catch (e) { console.log('[selftest-edittxt] ERR ' + e) }
+        app.quit()
+      }, 6500)
+    }
     if (argValue('--selftest-dragsel') === '1') {
       const wcd = win.webContents
       const sld = (ms) => new Promise((r) => setTimeout(r, ms))
       setTimeout(async () => {
         try {
-          const a = await wcd.executeJavaScript("(() => { const rows=[...document.querySelectorAll('table.cues tbody tr')]; const inp=rows[2].querySelector('input.ttext'); if(inp) inp.focus(); inp && inp.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0})); const st=window.__bsub.state(); return {sel: st.selected.length, active: document.activeElement.tagName} })()")
+          const a = await wcd.executeJavaScript("(() => { const rows=[...document.querySelectorAll('table.cues tbody tr')]; const inp=rows[2].querySelector('input.ttext'); inp && inp.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0})); const st=window.__bsub.state(); return {sel: st.selected.length, active: document.activeElement.tagName} })()")
           console.log('[selftest-dragsel] singleClick ' + JSON.stringify(a))
           await sld(200)
           console.log('[selftest-dragsel] singleClickAfter sel=' + JSON.stringify(await wcd.executeJavaScript('window.__bsub.state().selected.length')))

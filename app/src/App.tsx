@@ -1391,6 +1391,9 @@ export default function App() {
   // 行点击 / 拖动多选：单击只选行（不进入输入框），按住鼠标滑过多行 → 选一段
   const rowDown = (id: string, e: React.MouseEvent, list: 'main' | 'active') => {
     if (e.button !== 0) return
+    // 已经在编辑这个输入框（双击进入）→ 让输入框走原生行为：放光标 / 拖动选中文本，不当成选行
+    const tgt = e.target as HTMLElement | null
+    if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA') && document.activeElement === tgt) return
     e.preventDefault()
     const ae = document.activeElement as HTMLElement | null
     if (ae && ae.tagName === 'INPUT') ae.blur()
