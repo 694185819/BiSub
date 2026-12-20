@@ -294,16 +294,18 @@ export default function App() {
     if (!media || !v) return
     const host = v.parentElement
     if (!host) return
-    // 每次重建 JASSUB 都用全新的 canvas：canvas 一旦 transferControlToOffscreen() 就不能再次转移。
-    // （恢复自动保存 / 重新打开同一媒体会再次触发本 effect，旧 canvas 会让 new JASSUB 抛 DOMException
-    //  → 就退回 CSS 版预览，看着就是以前那种暗淡样式）
-    const c = document.createElement('canvas')
-    c.className = 'jassub-canvas'
-    host.appendChild(c)
-    let inst: any = null
     let dead = false
+    let inst: any = null
     let poll: any = null
-    try {
+    let c: HTMLCanvasElement | null = null
+    let metaTimer: any = null
+    const start = () => {
+      if (dead || inst) return
+      // 每次重建 JASSUB 都用全新的 canvas（transferControlToOffscreen 后同一张 canvas 不能再用）
+      c = document.createElement('canvas')
+      c.className = 'jassub-canvas'
+      host.appendChild(c)
+      try {
       inst = new JASSUB({
         video: v, canvas: c, subContent: previewAssRef.current || '[Script Info]\n',
         workerUrl: jassubWorkerUrl, wasmUrl: jassubWasmUrl, wasmWorkerUrl: jassubWasmWorkerUrl,
@@ -355,13 +357,24 @@ export default function App() {
           doFonts().catch((e: any) => console.error('jassub fonts retry', e && (e.name + ': ' + e.message) || e))
         }, 1500)
       }).catch((e: any) => { if (!dead) { setJassFail(String(e)); console.error('jassub ready', e) } })
-    } catch (e: any) { setJassFail(String(e)); console.error('jassub init', e) }
+      } catch (e: any) { setJassFail(String(e)); console.error('jassub init', e) }
+    }
+    // 视频还没 metadata（videoWidth=0）时不能建 JASSUB：此刻 resize 会按 0 尺寸 / NaN 算 → 画布之后会变成不透明黑
+    // （从空白状态点「恢复自动保存」就是这种情况：media 一设就触发 effect，那时新 <video> 还没 metadata）
+    const readyToStart = () => v.videoWidth > 0 && v.readyState >= 1
+    if (readyToStart()) start()
+    else {
+      const onMeta = () => { v.removeEventListener('loadedmetadata', onMeta); if (readyToStart()) start() }
+      v.addEventListener('loadedmetadata', onMeta)
+      metaTimer = setInterval(() => { if (readyToStart()) { clearInterval(metaTimer); metaTimer = null; start() } }, 300)
+    }
     return () => {
       dead = true
       if (poll) clearInterval(poll)
+      if (metaTimer) clearInterval(metaTimer)
       try { if (jassRef.current?.__fontTimer) clearInterval(jassRef.current.__fontTimer) } catch { /* ignore */ }
       try { jassRef.current?.destroy?.() } catch { /* ignore */ }
-      try { c.remove() } catch { /* ignore */ }
+      try { if (c) c.remove() } catch { /* ignore */ }
       jassRef.current = null
       setJassReady(false)
     }
