@@ -262,6 +262,7 @@ export default function App() {
   const [autoSaved, setAutoSaved] = useState(false)
   const [projectPath, setProjectPath] = useState<string | null>(null)
   const [appVer, setAppVer] = useState('')
+  const [appBuild, setAppBuild] = useState(0)
   const [upd, setUpd] = useState<any>(null)
   const [updPhase, setUpdPhase] = useState<'idle' | 'downloading' | 'ready' | 'error'>('idle')
   const [updMsg, setUpdMsg] = useState('')
@@ -407,7 +408,7 @@ export default function App() {
       window.bsub.readFile(ap).then((r: any) => { if (r.ok && r.text && r.text.length > 50) setAutoSaved(true) }).catch(() => {})
     })
     ;(window as any).__bsub = { state: () => ({ project: projectRef.current, selected: selectedRef.current, view: viewRef.current }) }
-    try { window.bsub.info?.().then((i: any) => setAppVer(i?.version || '')).catch(() => {}) } catch (e) { /* ignore */ }
+    try { window.bsub.info?.().then((i: any) => { setAppVer(i?.version || ''); setAppBuild(Number(i?.build) || 0) }).catch(() => {}) } catch (e) { /* ignore */ }
     const tu = setTimeout(() => {
       try {
         window.bsub.checkUpdate?.().then((r: any) => { if (r?.ok && r.hasUpdate) setUpd(r) }).catch(() => {})
@@ -1778,7 +1779,7 @@ export default function App() {
     <div className="app">
       <div className="topbar">
         <div className="brand">Bi<span>Sub</span> 双语字幕工作台</div>
-        <button onClick={checkUpdateNow} title="检查更新（在线更新：显示更新内容 → 下载 → 重启替换文件）" style={{ padding: '2px 6px', fontSize: 11, color: 'var(--dim)' }}>v{appVer || '…'}</button>
+        <button onClick={checkUpdateNow} title="检查更新（在线更新：显示更新内容 → 下载 → 重启替换文件）" style={{ padding: '2px 6px', fontSize: 11, color: 'var(--dim)' }}>v{appVer || '…'}{appBuild ? ' · b' + appBuild : ''}</button>
         <button onClick={openMedia}>打开媒体</button>
         <button onClick={importSubtitle} disabled={!project}>导入字幕</button>
         <button onClick={importSecondary} disabled={!project} title="把外语（OCR 源/外字幕）导入副轨，然后可对齐">导入副字幕</button>

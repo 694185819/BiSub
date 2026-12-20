@@ -190,7 +190,7 @@ function createWindow() {
     win.loadFile(path.join(APP_DIR, 'dist', 'index.html'))
   }
   win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' } })
-  win.webContents.on('console-message', (_e, _level, message) => { try { if (String(message).includes('jassub')) console.log('[console] ' + String(message).slice(0, 600)) } catch {} })
+  win.webContents.on('console-message', (_e, _level, message) => { try { console.log('[console] ' + String(message).slice(0, 400)) } catch {} })
   win.webContents.once('did-finish-load', () => {
     const payload = { media: argValue('--open'), sub: argValue('--sub'), project: argValue('--project'),
       bilingual: argValue('--bilingual') === '1', at: argValue('--seek'), spec: argValue('--spec') === '1' }
@@ -230,12 +230,24 @@ function createWindow() {
         app.quit()
       }, 6500)
     }
+    if (argValue('--selftest-state') === '1') {
+      const wcs = win.webContents
+      setTimeout(async () => {
+        try {
+          const r = await wcs.executeJavaScript("(() => { const v=document.querySelector('video'); return JSON.stringify({ time: v?v.currentTime:null, rs: v?v.readyState:null, src: v?(v.currentSrc||v.src||'').slice(-120):null, vw: v?v.videoWidth:null, paused: v?v.paused:null, err: v&&v.error?v.error.message:null, jass: !!window.__jass, jassReady: window.__jass?window.__jass._videoWidth:null, vis: document.visibilityState, title: document.title, nws: (document.body.innerText.match(/生成播放代理|已恢复自动保存|已对齐|[0-9]+ 条 · 已选/)||[]).slice(0,2) }) })()")
+          console.log('[selftest-state] ' + r)
+          const sc = await wcs.capturePage()
+          if (sc) fs.writeFileSync('I:\\BiSub\\docs\\state-cap.png', sc.toPNG())
+          console.log('[selftest-state] cap ' + (sc ? sc.getSize().width : 0))
+        } catch (e) { console.log('[selftest-state] ERR ' + e) }
+      }, 12000)
+    }
     if (argValue('--selftest-jassshot') === '1') {
       const wch = win.webContents
       setTimeout(async () => {
         try {
-          const dataUrl = await wch.executeJavaScript("(async()=>{ const j=window.__jass; await j.ready; const cap=await j.renderer._drawCapture(723); if(!cap||!cap.data) return ''; const c=document.createElement('canvas'); c.width=cap.width; c.height=cap.height; const ctx=c.getContext('2d'); ctx.putImageData(new ImageData(new Uint8ClampedArray(cap.data), cap.width, cap.height),0,0); return c.toDataURL('image/png') })()")
-          if (dataUrl) fs.writeFileSync('I:\\BiSub\\docs\\jasscap-723.png', Buffer.from(dataUrl.split(',')[1], 'base64'))
+          const dataUrl = await wch.executeJavaScript("(async()=>{ const j=window.__jass; await j.ready; const cap=await j.renderer._drawCapture(document.querySelector('video').currentTime); if(!cap||!cap.data) return ''; const c=document.createElement('canvas'); c.width=cap.width; c.height=cap.height; const ctx=c.getContext('2d'); ctx.putImageData(new ImageData(new Uint8ClampedArray(cap.data), cap.width, cap.height),0,0); return c.toDataURL('image/png') })()")
+          if (dataUrl) fs.writeFileSync('I:\\BiSub\\docs\\jasscap-cur.png', Buffer.from(dataUrl.split(',')[1], 'base64'))
           console.log('[selftest-jassshot] ' + (dataUrl ? 'ok ' + dataUrl.length : 'empty'))
         } catch (e) { console.log('[selftest-jassshot] ERR ' + e) }
         app.quit()
@@ -909,7 +921,7 @@ app.whenReady().then(() => {
     python: findPython(),
   }))
 
-  ipcMain.handle('app:info', () => ({ version: appVersion(), packaged: app.isPackaged, electron: process.versions.electron }))
+  ipcMain.handle('app:info', () => ({ version: appVersion(), build: appBuild(), packaged: app.isPackaged, electron: process.versions.electron }))
   ipcMain.handle('app:relaunch', () => { setTimeout(() => { app.relaunch(); app.exit(0) }, 100); return true })
 
   ipcMain.handle('update:check', async () => {
