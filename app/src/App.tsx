@@ -661,6 +661,27 @@ export default function App() {
     } catch (e: any) { setErr(String(e)); setBusy('') }
   }, [recipe, model, lang, hotwords, asrTargetSelection])
 
+  // 重排所选分句：把所选主轨句绑定的副轨文本合回一段，再按主轨字数自动重新分句
+  const runResplit = useCallback(async () => {
+    const pr = projectRef.current
+    if (!pr) return
+    const ids = selectedRef.current || []
+    if (ids.length < 2) { setBusy('先在列表里选多条主轨句（Shift 多选），再点「重排所选」'); return }
+    setBusy('重排所选分句…'); setErr('')
+    try {
+      const temp = pathsRef.current?.temp || 'C:/Windows/Temp'
+      const pin = temp + '/bisub-resplit.json'
+      const pout = temp + '/bisub-resplit-out.json'
+      await window.bsub.writeFile(pin, JSON.stringify(pr))
+      const r = await window.bsub.runCore(['resplit', pin, '--track', activeTrackRef.current || 'main', '--ids', ids.join(','), '--weight', 'chars', '--out', pout])
+      if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
+      const rr = await window.bsub.readFile(pout)
+      if (!rr.ok) throw new Error(rr.error)
+      setProject(JSON.parse(rr.text))
+      setBusy('已重排所选分句：' + (r.json.changed || 0) + ' 条副轨句')
+    } catch (e: any) { setErr(String(e)); setBusy('') }
+  }, [])
+
   const runSyncOffset = useCallback(async () => {
     const pr = projectRef.current
     if (!pr) return
@@ -1615,6 +1636,7 @@ export default function App() {
             <button onClick={() => runQa(true)} disabled={!project || !selected.length} title="对选中的行做 ASR 校对（未识别 / 与识别不符）">校对(识别)</button>
             <button onClick={runCompare} disabled={!project || !selected.length || !!busy} title="对所选行用两种预处理各识别一遍，并排比较">A/B对比</button>
             <button onClick={runSnapVoice} disabled={!project || !!busy} title="用 VAD 语音边界贴合所选句的起止（不选=整轨）">贴语音</button>
+            <button onClick={runResplit} disabled={!project || selected.length < 2 || !!busy} title="重排所选分句：把所选主轨句的副轨文本合回一段，按主轨句子的字数比例重新自动分句（Shift 多选多条后可用）">重排所选</button>
             <button onClick={runSyncOffset} disabled={!project || !!busy} title="整体对轴：找最佳整体偏移（VAD 重叠打分 ±3s，50ms 步进），预览后应用">整体对轴</button>
             <button onClick={togglePending} disabled={!selected.length} title="把所选句标为待定 / 取消（F）">待定</button>
             <button onClick={() => { setShowReplace(true); setReplaceMsg('') }} title="查找替换当前轨（Ctrl+H）">替换</button>

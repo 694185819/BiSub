@@ -165,6 +165,43 @@ def cmd_snap_voice(a):
     out({"ok": True, "out": dst, "changed": changes, "count": len(changes)})
 
 
+def cmd_resplit(a):
+    """把所选主轨句对应的副轨文本合回一段，再按主轨句子重新自动分句（split_foreign）。"""
+    from .bilingual import split_foreign
+    proj = projmod.load(a.project)
+    main = projmod.track(proj, a.track or "main")
+    sec = next((t for t in proj.get("tracks", []) if t.get("role") == "secondary"), None)
+    if main is None or sec is None:
+        raise SystemExit("track not found")
+    want = set(x for x in (a.ids or "").split(",") if x)
+    sel = [s for s in main.get("segments", []) if s.get("id") in want]
+    sel.sort(key=lambda s: (s["start"], s["end"]))
+    bid = {b["main"]: b["ext"] for b in proj.get("bindings", [])}
+    ext_by = {s["id"]: s for s in sec.get("segments", [])}
+    pairs = [(s, ext_by.get(bid.get(s.get("id")))) for s in sel]
+    pairs = [(s, e) for s, e in pairs if e is not None]
+    if len(pairs) < 2:
+        raise SystemExit("need >=2 selected main cues that have a bound secondary cue")
+    sel = [s for s, _ in pairs]
+    exts = [e for _, e in pairs]
+    joined = "".join((e.get("text") or "").strip() for e in exts)
+    if not joined.strip():
+        raise SystemExit("no secondary text bound to selection")
+    if a.weight == "chars":
+        weights = [max(1, len((s.get("text") or "").strip())) for s in sel]
+    else:
+        weights = [max(1, s["end"] - s["start"]) for s in sel]
+    parts = split_foreign(joined, len(sel), weights)
+    n = 0
+    for e, t in zip(exts, parts):
+        if (e.get("text") or "") != t:
+            e["text"] = t
+            n += 1
+    dst = a.out or a.project
+    projmod.save(proj, dst)
+    out({"ok": True, "out": dst, "changed": n, "pieces": len(parts), "selected": len(sel)})
+
+
 def cmd_patch(a):
     from .patch import apply as patch_apply
     proj = projmod.load(a.project)
@@ -374,6 +411,10 @@ def main(argv=None):
     sp.add_argument("--search", type=int, default=3000); sp.add_argument("--step", type=int, default=50)
     sp.add_argument("--apply", action="store_true"); sp.add_argument("--out", default="")
     sp.set_defaults(fn=cmd_sync_offset)
+    sp = sub.add_parser("resplit"); sp.add_argument("project"); sp.add_argument("--track", default="main")
+    sp.add_argument("--ids", default=""); sp.add_argument("--weight", default="chars", choices=["chars", "duration"])
+    sp.add_argument("--out", default="")
+    sp.set_defaults(fn=cmd_resplit)
     sp = sub.add_parser("snap-voice"); sp.add_argument("project"); sp.add_argument("--track", default="main")
     sp.add_argument("--ids", default=""); sp.add_argument("--out", default="")
     sp.add_argument("--max-shift", type=int, default=700); sp.set_defaults(fn=cmd_snap_voice)
