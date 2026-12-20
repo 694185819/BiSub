@@ -318,6 +318,32 @@ export default function App() {
     () => reorderSecondaryDialogueFirst(previewAssExport ?? previewAssBuilt, ((project as any)?.outStyle || DEFAULT_OUTSTYLE).name || '副轨'),
     [previewAssExport, previewAssBuilt, project],
   )
+  // 所选行对应的主轨样式（副轨样式对话框里「复制主轨」用）
+  const selMainStyle = useMemo(() => {
+    const prj: any = project
+    if (!prj) return null
+    const defs = prj.styleDefs || {}
+    const trs = prj.tracks || []
+    const mainTr = trs.find((t: any) => t.role === 'main') || trs[0]
+    let sn = ''
+    for (const id of selected) {
+      let s: any = null
+      let tr: any = null
+      for (const t of trs) { const f = (t.segments || []).find((x: any) => x.id === id); if (f) { s = f; tr = t; break } }
+      if (!s) continue
+      if (tr.role === 'main') sn = s.style || ''
+      else {
+        const b = (prj.bindings || []).find((b: any) => b.ext === id || b.secondary === id)
+        if (b) {
+          const ms = (mainTr?.segments || []).find((x: any) => x.id === b.main)
+          sn = ms?.style || ''
+        }
+      }
+      if (sn) break
+    }
+    if (!sn) sn = defs.Default ? 'Default' : (Object.keys(defs)[0] || '')
+    return (sn && defs[sn]) || null
+  }, [project, selected])
   const previewAssRef = useRef(previewAss)
   previewAssRef.current = previewAss
   ;(window as any).__previewAss = previewAss
@@ -1866,7 +1892,7 @@ export default function App() {
         <button onClick={() => saveProject()} disabled={!project} title="保存工程（Ctrl+S）；Ctrl+Shift+S 另存为">保存工程</button>
         <button onClick={() => { void saveSubtitle() }} disabled={!track || !segs.length} title="保存字幕到当前轨的源字幕文件（按扩展名，原文件先备份成 .bak）；无源文件 → 弹「字幕另存为…」。要保留原 ASS 的样式请用「回写原ASS(样式)」">保存字幕</button>
         <button onClick={() => { void saveSubtitleAs() }} disabled={!track || !segs.length} title="字幕另存为…：按扩展名选择 ASS / SRT">字幕另存为…</button>
-        <button onClick={() => setShowStyle(true)} disabled={!project} title="副轨输出样式：保存 ASS 时副轨行追加到这个自定义样式（名称/字体/字号/颜色/描边…）">副轨样式…</button>
+        <button onClick={() => setShowStyle(true)} disabled={!project || !selected.length} title={selected.length ? '副轨输出样式：保存 ASS 时副轨行追加到这个自定义样式（名称/字体/字号/颜色/描边…）；可「复制主轨」' : '先选择要更改的行，才能改副轨样式'}>副轨样式…</button>
         <button onClick={() => runPatch(false)} disabled={!project || !track?.source} title="把当前轨的文本按行回写到导入时的 ASS（保留原样式；先预览，确认后自动备份）">回写原ASS(样式)</button>
         <span className="spacer" />
         <select value={lang} onChange={(e) => setLang(e.target.value)} title="识别语言">
@@ -2198,7 +2224,7 @@ export default function App() {
       </div>
 
       {showStyle && (
-        <OutStyleDialog initial={(project as any)?.outStyle} onClose={() => setShowStyle(false)}
+        <OutStyleDialog initial={(project as any)?.outStyle} copyStyle={selMainStyle} selectedCount={selected.length} onClose={() => setShowStyle(false)}
           onApply={(st: any) => { mutate((p) => { (p as any).outStyle = st }); setShowStyle(false); setBusy('已保存副轨样式：「' + st.name + '」') }} />
       )}
 
@@ -2271,7 +2297,7 @@ const CueRow = React.memo(function CueRow(props: {
   )
 })
 
-function OutStyleDialog(props: { initial: any; onClose: () => void; onApply: (s: any) => void }) {
+function OutStyleDialog(props: { initial: any; copyStyle?: any; selectedCount?: number; onClose: () => void; onApply: (s: any) => void }) {
   const [d, setD] = useState<any>({ ...DEFAULT_OUTSTYLE, ...(props.initial || {}) })
   const up = (k: string, v: any) => setD((x: any) => ({ ...x, [k]: v }))
   const inp: any = { flex: 1, width: '100%', padding: 4, background: '#0f1216', border: '1px solid #33415a', borderRadius: 4, color: 'var(--text)', fontSize: 12 }
@@ -2281,6 +2307,11 @@ function OutStyleDialog(props: { initial: any; onClose: () => void; onApply: (s:
       <div style={{ background: '#1a2028', border: '1px solid #33415a', borderRadius: 10, padding: 16, width: 540, maxWidth: '92vw' }} onClick={(e) => e.stopPropagation()}>
         <h3 style={{ margin: '0 0 4px' }}>副轨输出样式</h3>
         <div style={{ color: 'var(--dim)', fontSize: 12, marginBottom: 10 }}>保存 ASS 时：主轨保留原文件的每行样式；副轨行追加到下面这个样式（不存在会新建一个 Style 行）。</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+          <button disabled={!props.copyStyle} title="把所选行对应的主轨样式（字体/字号/颜色/描边/对齐/边距…）填进下面（样式名保留）"
+            onClick={() => { const s = props.copyStyle; if (!s) return; setD((x: any) => ({ ...x, fontname: s.Fontname || x.fontname, fontsize: Number(s.Fontsize) || x.fontsize, primary: s.PrimaryColour || x.primary, outlineColor: s.OutlineColour || x.outlineColor, outline: s.Outline != null ? Number(s.Outline) : x.outline, shadow: s.Shadow != null ? Number(s.Shadow) : x.shadow, bold: String(s.Bold).trim() === '-1' || Number(s.Bold) === -1, alignment: Number(s.Alignment) || x.alignment, marginV: s.MarginV != null ? Number(s.MarginV) : x.marginV })) }}>复制主轨</button>
+          <span style={{ color: 'var(--dim)', fontSize: 12 }}>{props.copyStyle ? ('主轨样式：' + (props.copyStyle.Fontname || '') + ' / ' + (props.copyStyle.Fontsize || '') + ' / 描边 ' + (props.copyStyle.Outline ?? '') + ' ' + (props.copyStyle.OutlineColour || '')) : '（所选行没有可用的主轨样式）'}</span>
+        </div>
         <div style={{ display: 'grid', gridTemplateColumns: '84px 1fr 84px 1fr', gap: 6, alignItems: 'center' }}>
           {cell('样式名', <input key="name" style={inp} value={d.name} onChange={(e) => up('name', e.target.value)} />)}
           {cell('字体', <input key="font" style={inp} value={d.fontname} onChange={(e) => up('fontname', e.target.value)} />)}
@@ -2295,7 +2326,7 @@ function OutStyleDialog(props: { initial: any; onClose: () => void; onApply: (s:
         </div>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}>
           <button onClick={props.onClose}>取消</button>
-          <button className="primary" onClick={() => props.onApply(d)} disabled={!String(d.name || '').trim()}>保存样式</button>
+          <button className="primary" onClick={() => props.onApply(d)} disabled={!String(d.name || '').trim() || props.selectedCount === 0} title={props.selectedCount === 0 ? '要先选择行才能改副轨样式' : undefined}>保存样式</button>
         </div>
       </div>
     </div>
