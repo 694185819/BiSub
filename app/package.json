@@ -1,6 +1,6 @@
 {
   "name": "bisub",
-  "version": "0.21",
+  "version": "0.22",
   "private": true,
   "description": "BiSub 双语字幕工作台",
   "main": "electron/main.cjs",

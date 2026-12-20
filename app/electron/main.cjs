@@ -1,4 +1,4 @@
-﻿const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, Menu, desktopCapturer } = require('electron')
+const { app, BrowserWindow, ipcMain, dialog, protocol, net, shell, Menu, desktopCapturer } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
 const { Readable } = require('node:stream')
@@ -225,6 +225,26 @@ function createWindow() {
           const n = await wcp.executeJavaScript('document.querySelectorAll(".relisten .rrow").length')
           console.log('[selftest-patch] clicked=' + ok + ' rows=' + n + ' | ' + JSON.stringify(t))
         } catch (e) { console.log('[selftest-patch] ERR ' + e) }
+        app.quit()
+      }, 6500)
+    }
+    if (argValue('--selftest-multisel') === '1') {
+      const wcm = win.webContents
+      const slm = (ms) => new Promise((r) => setTimeout(r, ms))
+      setTimeout(async () => {
+        try {
+          const r0 = await wcm.executeJavaScript("(() => { const rows=[...document.querySelectorAll('table.cues tbody tr')]; const ev=(el,o)=>el.dispatchEvent(new MouseEvent('click',Object.assign({bubbles:true,cancelable:true},o))); ev(rows[0].querySelector('td')); ev(rows[3].querySelector('td'),{shiftKey:true}); return {rows: rows.length} })()")
+          await slm(400)
+          const r1 = await wcm.executeJavaScript("(() => { const st=window.__bsub.state(); return {sel: st.selected.length, first: st.selected[0], last: st.selected[st.selected.length-1]} })()")
+          console.log('[selftest-multisel] afterShiftClick ' + JSON.stringify(r0) + ' ' + JSON.stringify(r1))
+          await wcm.executeJavaScript("(() => { const rows=[...document.querySelectorAll('table.cues tbody tr')]; rows[4].querySelector('td').dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,ctrlKey:true})); return 1 })()")
+          await slm(200)
+          const r2 = await wcm.executeJavaScript("(() => window.__bsub.state().selected.length)()")
+          console.log('[selftest-multisel] afterCtrlClick sel=' + r2)
+          const r3 = await wcm.executeJavaScript("(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent==='重排所选'); if(!b) return 'nobtn'; b.click(); return 'clicked' })()")
+          await slm(1200)
+          console.log('[selftest-multisel] resplit ' + r3 + ' ' + JSON.stringify(await wcm.executeJavaScript("document.body.innerText.match(/已重排所选分句[^\\n]*/)?.[0] || null")))
+        } catch (e) { console.log('[selftest-multisel] ERR ' + e) }
         app.quit()
       }, 6500)
     }

@@ -673,7 +673,8 @@ export default function App() {
       const pin = temp + '/bisub-resplit.json'
       const pout = temp + '/bisub-resplit-out.json'
       await window.bsub.writeFile(pin, JSON.stringify(pr))
-      const r = await window.bsub.runCore(['resplit', pin, '--track', activeTrackRef.current || 'main', '--ids', ids.join(','), '--weight', 'chars', '--out', pout])
+      const mainId = pr.tracks.find((t: any) => t.role === 'main')?.id || 'main'
+      const r = await window.bsub.runCore(['resplit', pin, '--track', mainId, '--ids', ids.join(','), '--weight', 'chars', '--out', pout])
       if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
       const rr = await window.bsub.readFile(pout)
       if (!rr.ok) throw new Error(rr.error)
@@ -1374,15 +1375,16 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [togglePlay, undo, redo, splitAtPlayhead, mergeSelected, deleteSelected, zoomBy, focusCue, togglePending, saveProject])
 
-  const clickRow = (id: string, e: React.MouseEvent) => {
+  const clickRow = (id: string, e: React.MouseEvent, list?: Seg[]) => {
+    const arr: Seg[] = list || segs
     if (e.shiftKey && selAnchor.current) {
-      const a = segs.findIndex((s) => s.id === selAnchor.current), b = segs.findIndex((s) => s.id === id)
-      if (a >= 0 && b >= 0) { const [lo, hi] = a < b ? [a, b] : [b, a]; setSelected(segs.slice(lo, hi + 1).map((s) => s.id)); return }
+      const a = arr.findIndex((s) => s.id === selAnchor.current), b = arr.findIndex((s) => s.id === id)
+      if (a >= 0 && b >= 0) { const [lo, hi] = a < b ? [a, b] : [b, a]; setSelected(arr.slice(lo, hi + 1).map((s) => s.id)); return }
     }
     if (e.ctrlKey || e.metaKey) {
       selAnchor.current = id
       setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
-    } else { selAnchor.current = id; setSelected([id]); const sg = segs.find((s) => s.id === id); if (sg) focusCue(sg) }
+    } else { selAnchor.current = id; setSelected([id]); const sg = arr.find((s) => s.id === id); if (sg) focusCue(sg) }
   }
 
   const updateSeg = (id: string, patch: Partial<Seg>, snap = true, trackId?: string) => {
@@ -1663,7 +1665,7 @@ export default function App() {
                   {mainTrack.segments.map((s, i) => {
                     const e = extByStart.get(s.start)
                     return (
-                      <tr key={s.id} className={(selected.includes(s.id) ? 'sel ' : '') + (activeMainSeg?.id === s.id ? 'cur' : '')} onClick={(ev) => { setSelected([s.id]); seek(s.start); focusCue(s) }}>
+                      <tr key={s.id} className={(selected.includes(s.id) ? 'sel ' : '') + (activeMainSeg?.id === s.id ? 'cur' : '')} onClick={(ev) => { clickRow(s.id, ev, mainTrack.segments); if (!ev.shiftKey && !ev.ctrlKey && !ev.metaKey) seek(s.start) }}>
                         <td className="idx">{i + 1}</td>
                         <td className="tin" style={{ fontFamily: 'Consolas,monospace' }}>{fmtShort(s.start)}</td>
                         <td className="tin" style={{ fontFamily: 'Consolas,monospace' }}>{fmtShort(s.end)}</td>
