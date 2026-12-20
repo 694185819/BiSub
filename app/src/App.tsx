@@ -301,6 +301,7 @@ export default function App() {
         workerUrl: jassubWorkerUrl, wasmUrl: jassubWasmUrl, wasmWorkerUrl: jassubWasmWorkerUrl,
         modernWasmUrl: jassubModernWasmUrl, modernWasmWorkerUrl: jassubModernWasmWorkerUrl,
         queryFonts: 'local',
+        prescaleFactor: 4,
       } as any)
       jassRef.current = inst
       ;(window as any).__jass = inst
