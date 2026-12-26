@@ -370,6 +370,9 @@ export default function App() {
         modernWasmUrl: jassubModernWasmUrl, modernWasmWorkerUrl: jassubModernWasmWorkerUrl,
         queryFonts: 'local',
         prescaleFactor: 4,
+        // JASSUB/libass 没有跨字体 fallback：字体缺字形（如 方正准圆 缺半角片假名 ｯ ﾄｲﾚｯﾄ…）直接不画。
+        // 设 defaultFont = 已加载的 MS Gothic（含假名）→ libass 在 glyph 缺失时拿它兜底（同 Aegisub 的 fallback）。
+        defaultFont: 'MS Gothic',
       } as any)
       jassRef.current = inst
       ;(window as any).__jass = inst
@@ -397,6 +400,8 @@ export default function App() {
           const fnames = Array.from(new Set<string>([
             ...Object.values(defs).map((s: any) => s && s.Fontname).filter(Boolean),
             (prj.outStyle && prj.outStyle.fontname) || DEFAULT_OUTSTYLE.fontname,
+            // 兜底字体：中文字体缺半角片假名（ｯ ﾄｲﾚｯﾄﾍﾟｰﾊﾟｰ…）时 libass 用它们补字（Aegisub 的 fontconfig fallback 同理）
+            'MS Gothic', 'Yu Gothic', 'Meiryo',
           ])) as string[]
           const fr = await loadLocalFontsFor(fnames)
           if (dead || fontsLoaded) return
@@ -543,7 +548,7 @@ export default function App() {
     if (autoTimer.current) clearTimeout(autoTimer.current)
     autoTimer.current = setTimeout(() => {
       window.bsub.writeFile(autosavePath(), JSON.stringify(project)).then(() => setAutoSaved(true)).catch(() => {})
-    }, 2500)
+    }, 1000)
     return () => { if (autoTimer.current) clearTimeout(autoTimer.current) }
   }, [project])
 
@@ -1893,7 +1898,7 @@ export default function App() {
           title={isAligned ? '已对齐：副轨时间与主轨一致（重新导入副字幕后会自动变回可点）' : '把副轨按主轨时间轴对齐、切分（GANGSTA 规则）'}
           style={isAligned ? { opacity: 0.5 } : undefined}>{isAligned ? '已对齐' : '双语对齐'}</button>
         <button onClick={openProject}>打开工程</button>
-        {autoSaved && <button onClick={restoreAutosave} title="恢复上一次自动保存的工程（每 2.5 秒静默存一次）">恢复自动保存</button>}
+        {autoSaved && <button onClick={restoreAutosave} title="恢复上一次自动保存的工程（每 1 秒静默存一次）">恢复自动保存</button>}
         <button onClick={() => saveProject()} disabled={!project} title="保存工程（Ctrl+S）；Ctrl+Shift+S 另存为">保存工程</button>
         <button onClick={() => { void saveSubtitle() }} disabled={!track || !segs.length} title="保存字幕到当前轨的源字幕文件（按扩展名，原文件先备份成 .bak）；无源文件 → 弹「字幕另存为…」。要保留原 ASS 的样式请用「回写原ASS(样式)」">保存字幕</button>
         <button onClick={() => { void saveSubtitleAs() }} disabled={!track || !segs.length} title="字幕另存为…：按扩展名选择 ASS / SRT">字幕另存为…</button>
