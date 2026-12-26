@@ -983,17 +983,22 @@ export default function App() {
       await window.bsub.writeFile(tmp, JSON.stringify(pr))
       const args = ['qa', tmp, '--track', activeTrack]
       let qaTrackId = activeTrack
+      let selIds: string[] = selectedRef.current || []
       if (withAsr) {
         const tgt = asrTargetSelection()
         if (!tgt.ids.length) { setBusy('先选中要校对的行，再点「校对(识别)」'); return }
         qaTrackId = tgt.trackId
+        selIds = tgt.ids
         args[3] = tgt.trackId
         args.push('--asr', '--asr-all', '--ids', tgt.ids.join(','), '--model', model, '--lang', lang, '--recipe', recipe)
       }
       const r = await window.bsub.runCore(args)
       if (!r.ok) throw new Error((r.stderr || r.error || '').slice(-600))
-      setQaRes({ structural: r.json.structural || [], asr: r.json.asr || null, trackId: qaTrackId })
-      setBusy('检查完成：结构 ' + ((r.json.structural || []).length) + ' 条' + (r.json.asr ? ' · 识别 ' + r.json.asr.length + ' 条' : ''))
+      // 选了行 → 只显示所选行的检查结果；没选行才算全轨结构检查
+      const sset = new Set(selIds)
+      const structural = (r.json.structural || []).filter((f: any) => !sset.size || sset.has(f.id))
+      setQaRes({ structural, asr: r.json.asr || null, trackId: qaTrackId, scoped: sset.size > 0 })
+      setBusy('检查完成：' + (sset.size ? '所选行 ' : '') + '结构 ' + structural.length + ' 条' + (r.json.asr ? ' · 识别 ' + r.json.asr.length + ' 条' : ''))
     } catch (e: any) { setErr(String(e)); setBusy('') }
   }, [activeTrack, model, lang, recipe, asrTargetSelection])
 
@@ -2108,7 +2113,7 @@ export default function App() {
 
           {qaRes && (
             <div className="relisten">
-              <h3>检查结果（{qaRes.trackId ? ((project?.tracks.find((t) => t.id === qaRes.trackId)?.name) || qaRes.trackId) + ' · ' : ''}结构 {qaRes.structural.length} 条{qaRes.asr ? ` · 识别 ${qaRes.asr.length} 条` : ''}）
+              <h3>检查结果{qaRes.scoped ? '（仅所选行）' : ''}（{qaRes.trackId ? ((project?.tracks.find((t) => t.id === qaRes.trackId)?.name) || qaRes.trackId) + ' · ' : ''}结构 {qaRes.structural.length} 条{qaRes.asr ? ` · 识别 ${qaRes.asr.length} 条` : ''}）
                 <button style={{ marginLeft: 10 }} onClick={() => setQaRes(null)}>关闭</button>
               </h3>
               {qaRes.structural.length === 0 && <div style={{ color: 'var(--dim)' }}>结构检查没有发现问题。</div>}
